@@ -16,9 +16,12 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = Number(process.env.PORT) || 3000;
-const API_KEY = process.env.GEMINI_API_KEY || "";
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
-const API_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent?key=" + API_KEY;
+const API_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const MODEL = (process.env.GEMINI_MODEL || "gemini-2.0-flash").trim();
+const API_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent";
+/* A Google AI Studio key starts with AIza and is 39 characters. Checking the shape (never the value)
+   turns "upstream error" into a clear answer when the wrong key is pasted into the dashboard. */
+const KEY_SHAPE_OK = /^AIza[A-Za-z0-9_-]{35}$/.test(API_KEY);
 const PER_MINUTE = Number(process.env.KM_PER_MINUTE) || 10;
 const PER_DAY = Number(process.env.KM_PER_DAY) || 500;
 const PUBLIC = path.join(__dirname, "public");
@@ -61,6 +64,34 @@ function readBody(req, limit) {
   });
 }
 
+/* One place to call Gemini, so both endpoints report the same way. Returns the model's text, or
+   throws an error carrying the upstream status so the caller can pass it back for diagnosis. */
+async function gemini(parts, label) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+  let r;
+  try {
+    r = await fetch(API_URL, {
+      method: "POST", signal: ctl.signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY },
+      body: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { maxOutputTokens: 400, temperature: 0 } })
+    });
+  } finally { clearTimeout(timer); }
+  if (!r.ok) {
+    let why = "";
+    try { const e = await r.json(); why = (e && e.error && e.error.message) || ""; } catch (x) {}
+    console.error(label + ": Gemini returned " + r.status + (why ? " - " + why : ""));
+    const err = new Error("upstream"); err.status = r.status; throw err;
+  }
+  const j = await r.json();
+  return (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+}
+function upstreamFail(res, e, label) {
+  if (e && e.status === 429) return send(res, 429, { code: "rate_limited" });
+  if (e && e.name === "AbortError") { console.error(label + ": timeout"); return send(res, 504, { code: "timeout" }); }
+  if (!e || !e.status) console.error(label + ": " + (e && e.message ? e.message : "error"));
+  return send(res, 502, { code: "upstream", status: (e && e.status) || null, keyShapeOk: KEY_SHAPE_OK, model: MODEL });
+}
+
 async function km(req, res) {
   if (!API_KEY) return send(res, 503, { code: "not_configured" });
   const origin = req.headers.origin, host = req.headers.host;
@@ -73,28 +104,14 @@ async function km(req, res) {
   const from = clean(b.from, 120), to = clean(b.to, 120), where = clean(b.where, 120);
   if (!from || !to || (kind === "covered" && !where)) return send(res, 400, { code: "bad_request" });
   try {
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
-    const r = await fetch(API_URL, {
-      method: "POST", signal: ctl.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt(kind, from, to, where) }] }],
-        generationConfig: { maxOutputTokens: 200 }
-      })
-    });
-    clearTimeout(timer);
-    if (r.status === 429) return send(res, 429, { code: "rate_limited" });
-    if (!r.ok) { console.error("Gemini API error", r.status); return send(res, 502, { code: "upstream" }); }
-    const j = await r.json();
-    const text = (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+    const text = await gemini([{ text: prompt(kind, from, to, where) }], "km");
     const m = text.match(/\{[\s\S]*\}/);
     const v = m ? JSON.parse(m[0]) : null;
     const n = Math.round(Number(v && v.km));
-    if (!(n >= 0 && n < 10000)) return send(res, 502, { code: "upstream" });
+    if (!(n >= 0 && n < 10000)) { console.error("km: could not parse a number from the reply"); return send(res, 502, { code: "upstream" }); }
     return send(res, 200, { km: n, note: clean(v.note, 160) });
   } catch (e) {
-    console.error("km estimate failed:", e && e.name === "AbortError" ? "timeout" : "error");
-    return send(res, 502, { code: "upstream" });
+    return upstreamFail(res, e, "km");
   }
 }
 
@@ -115,27 +132,13 @@ async function readPhoto(req, res) {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ""));
   if (!m) return send(res, 400, { code: "bad_request" });
   try {
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
-    const r = await fetch(API_URL, {
-      method: "POST", signal: ctl.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: READ_PROMPT[kind] }, { inline_data: { mime_type: m[1], data: m[2] } }] }],
-        generationConfig: { maxOutputTokens: 200, temperature: 0 }
-      })
-    });
-    clearTimeout(timer);
-    if (r.status === 429) return send(res, 429, { code: "rate_limited" });
-    if (!r.ok) { console.error("Gemini vision error", r.status); return send(res, 502, { code: "upstream" }); }
-    const j = await r.json();
-    const text = (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+    const text = await gemini([{ text: READ_PROMPT[kind] }, { inline_data: { mime_type: m[1], data: m[2] } }], "read/" + kind);
     const g = text.match(/\{[\s\S]*\}/);
     const v = g ? JSON.parse(g[0]) : null;
-    if (!v) return send(res, 502, { code: "upstream" });
+    if (!v) { console.error("read/" + kind + ": no JSON in the reply"); return send(res, 502, { code: "upstream" }); }
     return send(res, 200, { text: clean(v.text, 24).toUpperCase(), confident: !!v.confident });
   } catch (e) {
-    console.error("photo read failed:", e && e.name === "AbortError" ? "timeout" : "error");
-    return send(res, 502, { code: "upstream" });
+    return upstreamFail(res, e, "read/" + kind);
   }
 }
 
@@ -152,7 +155,7 @@ function serveFile(req, res) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY });
+  if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY, keyShapeOk: KEY_SHAPE_OK, model: MODEL });
   if (url.pathname === "/api/km") return req.method === "POST" ? km(req, res) : send(res, 405, { code: "method" });
   if (url.pathname === "/api/read") return req.method === "POST" ? readPhoto(req, res) : send(res, 405, { code: "method" });
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { code: "method" });
