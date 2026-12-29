@@ -17,11 +17,12 @@ const path = require("path");
 
 const PORT = Number(process.env.PORT) || 3000;
 const API_KEY = (process.env.GEMINI_API_KEY || "").trim();
-const MODEL = (process.env.GEMINI_MODEL || "gemini-2.0-flash").trim();
-const API_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent";
-/* A Google AI Studio key starts with AIza and is 39 characters. Checking the shape (never the value)
-   turns "upstream error" into a clear answer when the wrong key is pasted into the dashboard. */
-const KEY_SHAPE_OK = /^AIza[A-Za-z0-9_-]{35}$/.test(API_KEY);
+/* Google retires Gemini models on a schedule and the old id then 404s, which took this server down
+   once already (gemini-2.0-flash, shut down 1 June 2026). So carry a list, newest-cheapest first, and
+   step to the next one when a model is gone. GEMINI_MODEL, if set, is tried ahead of all of them. */
+const MODELS = [(process.env.GEMINI_MODEL || "").trim(), "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"].filter(Boolean);
+let modelAt = 0;
+const modelUrl = (m) => "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent";
 const PER_MINUTE = Number(process.env.KM_PER_MINUTE) || 10;
 const PER_DAY = Number(process.env.KM_PER_DAY) || 500;
 const PUBLIC = path.join(__dirname, "public");
@@ -64,32 +65,41 @@ function readBody(req, limit) {
   });
 }
 
-/* One place to call Gemini, so both endpoints report the same way. Returns the model's text, or
-   throws an error carrying the upstream status so the caller can pass it back for diagnosis. */
-async function gemini(parts, label) {
+async function callModel(model, parts) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
-  let r;
   try {
-    r = await fetch(API_URL, {
+    return await fetch(modelUrl(model), {
       method: "POST", signal: ctl.signal,
       headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY },
       body: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { maxOutputTokens: 400, temperature: 0 } })
     });
   } finally { clearTimeout(timer); }
-  if (!r.ok) {
+}
+
+/* One place to call Gemini, so both endpoints behave the same. Returns the model's text, or throws an
+   error carrying the upstream status for diagnosis. A 404 means that model is gone: move to the next
+   one in the list and stay there, so only the first call after a retirement pays for the retry. */
+async function gemini(parts, label) {
+  for (let tries = 0; tries < MODELS.length; tries++) {
+    const model = MODELS[modelAt];
+    const r = await callModel(model, parts);
+    if (r.ok) {
+      const j = await r.json();
+      return (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+    }
     let why = "";
     try { const e = await r.json(); why = (e && e.error && e.error.message) || ""; } catch (x) {}
-    console.error(label + ": Gemini returned " + r.status + (why ? " - " + why : ""));
+    console.error(label + ": " + model + " returned " + r.status + (why ? " - " + why : ""));
+    if (r.status === 404 && modelAt < MODELS.length - 1) { modelAt++; console.error(label + ": trying " + MODELS[modelAt] + " instead"); continue; }
     const err = new Error("upstream"); err.status = r.status; throw err;
   }
-  const j = await r.json();
-  return (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+  const err = new Error("upstream"); err.status = 404; throw err;
 }
 function upstreamFail(res, e, label) {
   if (e && e.status === 429) return send(res, 429, { code: "rate_limited" });
   if (e && e.name === "AbortError") { console.error(label + ": timeout"); return send(res, 504, { code: "timeout" }); }
   if (!e || !e.status) console.error(label + ": " + (e && e.message ? e.message : "error"));
-  return send(res, 502, { code: "upstream", status: (e && e.status) || null, keyShapeOk: KEY_SHAPE_OK, model: MODEL });
+  return send(res, 502, { code: "upstream", status: (e && e.status) || null, model: MODELS[modelAt] });
 }
 
 async function km(req, res) {
@@ -155,7 +165,7 @@ function serveFile(req, res) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY, keyShapeOk: KEY_SHAPE_OK, model: MODEL });
+  if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY, model: MODELS[modelAt] });
   if (url.pathname === "/api/km") return req.method === "POST" ? km(req, res) : send(res, 405, { code: "method" });
   if (url.pathname === "/api/read") return req.method === "POST" ? readPhoto(req, res) : send(res, 405, { code: "method" });
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { code: "method" });

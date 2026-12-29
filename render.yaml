@@ -8,10 +8,10 @@ services:
     startCommand: node server.js
     healthCheckPath: /healthz
     envVars:
+      # GEMINI_MODEL is deliberately not set: the server carries its own list and steps past
+      # retired models. Set it only to pin one deliberately.
       - key: GEMINI_API_KEY
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-2.0-flash
       - key: KM_PER_MINUTE
         value: "10"
       - key: KM_PER_DAY
