@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: ievo-dispatch
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-sonnet-5-5
+      - key: KM_PER_MINUTE
+        value: "10"
+      - key: KM_PER_DAY
+        value: "500"
