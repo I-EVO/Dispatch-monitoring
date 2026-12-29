@@ -6,8 +6,9 @@
   - POST /api/km asks Google Gemini for a road distance in km. The API key is read ONLY from the
     GEMINI_API_KEY environment variable set in the Render dashboard. It is never written to a file,
     never sent to the browser and never logged.
-  - The browser cannot send its own prompt: it sends the place names, and the server builds the question,
-    so the endpoint cannot be used as a general-purpose Gemini proxy.
+  - POST /api/read reads a number plate or a driving licence number out of a photo with Gemini vision.
+  - The browser cannot send its own prompt: it sends the place names or a photo, and the server builds
+    the question, so the endpoints cannot be used as a general-purpose Gemini proxy.
   - No dependencies: plain Node 20+.
 */
 const http = require("http");
@@ -97,6 +98,47 @@ async function km(req, res) {
   }
 }
 
+const READ_PROMPT = {
+  plate: "This photo shows an Indian vehicle number plate. Read the registration number only. Ignore the small \"IND\" country badge, the blue EU-style strip, the Ashoka emblem and any dealer or transporter name. An Indian plate is two letters, then one or two digits, then one to three letters, then four digits (for example UP15 BT 7710 or RJ27 GB 1234). Answer only JSON: {\"text\": \"the plate with no spaces, or empty string if you cannot read it\", \"confident\": true or false}.",
+  dl: "This photo shows an Indian driving licence card. Read the licence number only, not the name, date or address. It looks like two letters, two digits, the four-digit year, then seven digits (for example DL01 20119876543). Answer only JSON: {\"text\": \"the licence number, or empty string if you cannot read it\", \"confident\": true or false}."
+};
+
+async function readPhoto(req, res) {
+  if (!API_KEY) return send(res, 503, { code: "not_configured" });
+  const origin = req.headers.origin, host = req.headers.host;
+  if (origin) { let oh = ""; try { oh = new URL(origin).host; } catch (e) {} if (oh !== host) return send(res, 403, { code: "forbidden" }); }
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  if (!allowed(ip)) return send(res, 429, { code: "rate_limited" });
+  let b;
+  try { b = JSON.parse(await readBody(req, 8 * 1024 * 1024)); } catch (e) { return send(res, 400, { code: "bad_request" }); }
+  const kind = b.kind === "dl" ? "dl" : "plate";
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ""));
+  if (!m) return send(res, 400, { code: "bad_request" });
+  try {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+    const r = await fetch(API_URL, {
+      method: "POST", signal: ctl.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: READ_PROMPT[kind] }, { inline_data: { mime_type: m[1], data: m[2] } }] }],
+        generationConfig: { maxOutputTokens: 200, temperature: 0 }
+      })
+    });
+    clearTimeout(timer);
+    if (r.status === 429) return send(res, 429, { code: "rate_limited" });
+    if (!r.ok) { console.error("Gemini vision error", r.status); return send(res, 502, { code: "upstream" }); }
+    const j = await r.json();
+    const text = (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
+    const g = text.match(/\{[\s\S]*\}/);
+    const v = g ? JSON.parse(g[0]) : null;
+    if (!v) return send(res, 502, { code: "upstream" });
+    return send(res, 200, { text: clean(v.text, 24).toUpperCase(), confident: !!v.confident });
+  } catch (e) {
+    console.error("photo read failed:", e && e.name === "AbortError" ? "timeout" : "error");
+    return send(res, 502, { code: "upstream" });
+  }
+}
+
 function serveFile(req, res) {
   let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (p === "/") p = "/index.html";
@@ -112,6 +154,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY });
   if (url.pathname === "/api/km") return req.method === "POST" ? km(req, res) : send(res, 405, { code: "method" });
+  if (url.pathname === "/api/read") return req.method === "POST" ? readPhoto(req, res) : send(res, 405, { code: "method" });
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { code: "method" });
   return serveFile(req, res);
 }).listen(PORT, () => console.log("I.EVO Dispatch running on port " + PORT + (API_KEY ? " (Gemini km estimates on)" : " (no GEMINI_API_KEY: km estimates off)")));
