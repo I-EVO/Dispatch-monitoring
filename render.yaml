@@ -8,10 +8,10 @@ services:
     startCommand: node server.js
     healthCheckPath: /healthz
     envVars:
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
         sync: false
-      - key: ANTHROPIC_MODEL
-        value: claude-sonnet-5-5
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
       - key: KM_PER_MINUTE
         value: "10"
       - key: KM_PER_DAY

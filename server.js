@@ -3,11 +3,11 @@
   I.EVO Dispatch & Logistics, prototype server for Render.
 
   - Serves the app (public/index.html).
-  - POST /api/km asks Claude for a road distance in km. The Anthropic API key is read ONLY from the
-    ANTHROPIC_API_KEY environment variable set in the Render dashboard. It is never written to a file,
+  - POST /api/km asks Google Gemini for a road distance in km. The API key is read ONLY from the
+    GEMINI_API_KEY environment variable set in the Render dashboard. It is never written to a file,
     never sent to the browser and never logged.
   - The browser cannot send its own prompt: it sends the place names, and the server builds the question,
-    so the endpoint cannot be used as a general-purpose Claude proxy.
+    so the endpoint cannot be used as a general-purpose Gemini proxy.
   - No dependencies: plain Node 20+.
 */
 const http = require("http");
@@ -15,11 +15,11 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = Number(process.env.PORT) || 3000;
-const API_KEY = process.env.ANTHROPIC_API_KEY || "";
-const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-const API_URL = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com") + "/v1/messages";
-const PER_MINUTE = Number(process.env.KM_PER_MINUTE) || 10;   /* per browser address */
-const PER_DAY = Number(process.env.KM_PER_DAY) || 500;         /* whole server, to cap spend */
+const API_KEY = process.env.GEMINI_API_KEY || "";
+const MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+const API_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent?key=" + API_KEY;
+const PER_MINUTE = Number(process.env.KM_PER_MINUTE) || 10;
+const PER_DAY = Number(process.env.KM_PER_DAY) || 500;
 const PUBLIC = path.join(__dirname, "public");
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json" };
@@ -35,7 +35,6 @@ function send(res, code, body, type, extra) {
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-/* simple in-memory limits: enough for a prototype on one instance */
 const hits = new Map();
 let day = new Date().toDateString(), dayCount = 0;
 function allowed(ip) {
@@ -76,14 +75,17 @@ async function km(req, res) {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
     const r = await fetch(API_URL, {
       method: "POST", signal: ctl.signal,
-      headers: { "content-type": "application/json", "x-api-key": API_KEY, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: MODEL, max_tokens: 200, messages: [{ role: "user", content: prompt(kind, from, to, where) }] })
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt(kind, from, to, where) }] }],
+        generationConfig: { maxOutputTokens: 200 }
+      })
     });
     clearTimeout(timer);
     if (r.status === 429) return send(res, 429, { code: "rate_limited" });
-    if (!r.ok) { console.error("Anthropic API error", r.status); return send(res, 502, { code: "upstream" }); }
+    if (!r.ok) { console.error("Gemini API error", r.status); return send(res, 502, { code: "upstream" }); }
     const j = await r.json();
-    const text = (j.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
+    const text = (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
     const m = text.match(/\{[\s\S]*\}/);
     const v = m ? JSON.parse(m[0]) : null;
     const n = Math.round(Number(v && v.km));
@@ -108,8 +110,8 @@ function serveFile(req, res) {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  if (url.pathname === "/healthz") return send(res, 200, { ok: true, claude: !!API_KEY });
+  if (url.pathname === "/healthz") return send(res, 200, { ok: true, gemini: !!API_KEY });
   if (url.pathname === "/api/km") return req.method === "POST" ? km(req, res) : send(res, 405, { code: "method" });
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { code: "method" });
   return serveFile(req, res);
-}).listen(PORT, () => console.log("I.EVO Dispatch running on port " + PORT + (API_KEY ? " (Claude km estimates on)" : " (no ANTHROPIC_API_KEY: km estimates off)")));
+}).listen(PORT, () => console.log("I.EVO Dispatch running on port " + PORT + (API_KEY ? " (Gemini km estimates on)" : " (no GEMINI_API_KEY: km estimates off)")));
