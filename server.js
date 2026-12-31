@@ -6,7 +6,8 @@
   - POST /api/km asks Google Gemini for a road distance in km. The API key is read ONLY from the
     GEMINI_API_KEY environment variable set in the Render dashboard. It is never written to a file,
     never sent to the browser and never logged.
-  - POST /api/read reads a number plate or a driving licence number out of a photo with Gemini vision.
+  - POST /api/read reads a number plate, a driving licence number, or a whole delivery order out of a
+    photo with Gemini vision. A DO comes back transcribed, for the browser to parse as usual.
   - The browser cannot send its own prompt: it sends the place names or a photo, and the server builds
     the question, so the endpoints cannot be used as a general-purpose Gemini proxy.
   - No dependencies: plain Node 20+.
@@ -51,6 +52,8 @@ function allowed(ip) {
   return true;
 }
 function clean(v, max) { return String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max); }
+/* same, but newlines survive: a DO is read back as lines and the parser needs them */
+function cleanText(v, max) { return String(v == null ? "" : v).replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim().slice(0, max); }
 function prompt(kind, from, to, where) {
   return kind === "covered"
     ? "A goods truck left " + from + " for " + to + ", India, by the usual truck route. It is now at: " + where + ". Estimate the road distance in km it has covered from the start so far. Answer only JSON: {\"km\": number, \"note\": \"one short line on the route assumed\"}."
@@ -65,13 +68,15 @@ function readBody(req, limit) {
   });
 }
 
-async function callModel(model, parts) {
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+/* opts.out: how much the model may write back. A km estimate or a number plate is one short line, but a
+   transcribed DO is a whole page, so the caller sets its own budget instead of sharing one small cap. */
+async function callModel(model, parts, opts) {
+  const o = opts || {}, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), o.timeout || 30000);
   try {
     return await fetch(modelUrl(model), {
       method: "POST", signal: ctl.signal,
       headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY },
-      body: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { maxOutputTokens: 400, temperature: 0 } })
+      body: JSON.stringify({ contents: [{ parts: parts }], generationConfig: { maxOutputTokens: o.out || 400, temperature: 0 } })
     });
   } finally { clearTimeout(timer); }
 }
@@ -79,10 +84,10 @@ async function callModel(model, parts) {
 /* One place to call Gemini, so both endpoints behave the same. Returns the model's text, or throws an
    error carrying the upstream status for diagnosis. A 404 means that model is gone: move to the next
    one in the list and stay there, so only the first call after a retirement pays for the retry. */
-async function gemini(parts, label) {
+async function gemini(parts, label, opts) {
   for (let tries = 0; tries < MODELS.length; tries++) {
     const model = MODELS[modelAt];
-    const r = await callModel(model, parts);
+    const r = await callModel(model, parts, opts);
     if (r.ok) {
       const j = await r.json();
       return (j.candidates || []).map((c) => (c.content && c.content.parts || []).map((p) => p.text || "").join("")).join("");
@@ -127,7 +132,22 @@ async function km(req, res) {
 
 const READ_PROMPT = {
   plate: "This photo shows an Indian vehicle number plate. Read the registration number only. Ignore the small \"IND\" country badge, the blue EU-style strip, the Ashoka emblem and any dealer or transporter name. An Indian plate is two letters, then one or two digits, then one to three letters, then four digits (for example UP15 BT 7710 or RJ27 GB 1234). Answer only JSON: {\"text\": \"the plate with no spaces, or empty string if you cannot read it\", \"confident\": true or false}.",
-  dl: "This photo shows an Indian driving licence card. Read the licence number only, not the name, date or address. It looks like two letters, two digits, the four-digit year, then seven digits (for example DL01 20119876543). Answer only JSON: {\"text\": \"the licence number, or empty string if you cannot read it\", \"confident\": true or false}."
+  dl: "This photo shows an Indian driving licence card. Read the licence number only, not the name, date or address. It looks like two letters, two digits, the four-digit year, then seven digits (for example DL01 20119876543). Answer only JSON: {\"text\": \"the licence number, or empty string if you cannot read it\", \"confident\": true or false}.",
+  /* A DO photo is transcribed into the same line layout the PDF reader produces, so the browser runs
+     the one parser on both and every proto code still goes through the same TSOW checks. */
+  do: "This photo or scan shows an I.EVO \"Dispatch to Site\" delivery order (DO) for furniture. Transcribe what is printed on it as plain text. Do not summarise it, do not explain it and do not invent anything that is not on the page; leave out any field you cannot read.\n" +
+      "First write each header field you can see, one per line, in this form:\n" +
+      "Project PC2526_1402 | Hotel Aurelia Order No. DISO/26-27/8131\n" +
+      "Date 09-Dec-2026 11:00:00\n" +
+      "BDC-PMC Surabhi Singh Contact\n" +
+      "On Site POC Name Mr. Rakesh Verma\n" +
+      "On Site POC No 9810098100\n" +
+      "Shipping Address Hotel Aurelia, Sector 29, Gurugram\n" +
+      "PIN Code 122001\n" +
+      "Payment Mode Paid\n" +
+      "Then write one line for each product row of the table, in exactly this form:\n" +
+      "(01) King + Twin Room Furniture | PROTO_81751_V1_S2_L0 / Pending | Intronote : Vanity_RHS_Type 1_STONE | Qty : 40.00 | 4\n" +
+      "where: the text before the first bar is the item description as printed; PROTO_... is the proto code copied exactly, keeping every _V, _S, _L, _LHS and _RHS part and changing no digit; the word after the slash is that row's Accounts status (Pending or Cleared); \"Intronote :\" is the intro note; \"Qty :\" is the ordered quantity printed inside the description cell; and the last number is the quantity to dispatch from the table's own quantity column. Drop any of those parts the row does not have, and keep the bars around the parts that remain. Give one line per row, in the order they are printed, and answer with the transcription alone, with no code fences and nothing before or after it."
 };
 
 async function readPhoto(req, res) {
@@ -138,11 +158,15 @@ async function readPhoto(req, res) {
   if (!allowed(ip)) return send(res, 429, { code: "rate_limited" });
   let b;
   try { b = JSON.parse(await readBody(req, 8 * 1024 * 1024)); } catch (e) { return send(res, 400, { code: "bad_request" }); }
-  const kind = b.kind === "dl" ? "dl" : "plate";
+  const kind = b.kind === "dl" ? "dl" : b.kind === "do" ? "do" : "plate";
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ""));
   if (!m) return send(res, 400, { code: "bad_request" });
   try {
-    const text = await gemini([{ text: READ_PROMPT[kind] }, { inline_data: { mime_type: m[1], data: m[2] } }], "read/" + kind);
+    /* a whole DO page needs room to come back, and a dense scan takes longer than a number plate */
+    const text = await gemini([{ text: READ_PROMPT[kind] }, { inline_data: { mime_type: m[1], data: m[2] } }], "read/" + kind,
+      kind === "do" ? { out: 8000, timeout: 90000 } : undefined);
+    /* a DO comes back as the transcribed page, not a one-line answer: the browser parses it */
+    if (kind === "do") return send(res, 200, { text: cleanText(text.replace(/^\s*```[a-z]*\n?|```\s*$/g, ""), 40000) });
     const g = text.match(/\{[\s\S]*\}/);
     const v = g ? JSON.parse(g[0]) : null;
     if (!v) { console.error("read/" + kind + ": no JSON in the reply"); return send(res, 502, { code: "upstream" }); }

@@ -875,7 +875,46 @@ function loadPdfJs(){
     document.head.appendChild(sc);
   });
 }
+/* a phone photo is big and slow to send, so it is scaled down and re-encoded as JPEG first.
+   Text has to stay sharp for the read, so this keeps more detail than the photos kept on a truck. */
+function shrinkPhoto(file, max, q){
+  return new Promise(function(ok, no){
+    var fr = new FileReader();
+    fr.onerror = function(){ no(new Error("the file could not be opened")); };
+    fr.onload = function(){
+      var im = new Image();
+      im.onerror = function(){ no(new Error("the browser cannot open this image. Save it as a JPG or PNG")); };
+      im.onload = function(){
+        var k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+        var x = c.getContext("2d");
+        x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);   /* a PNG scan can be transparent */
+        x.drawImage(im, 0, 0, c.width, c.height);
+        ok(c.toDataURL("image/jpeg", q));
+      };
+      im.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+/* photo or scan of a DO: the server has Gemini write the page out as text in the same layout the PDF
+   reader produces, so one parser serves both and every proto code still goes through the TSOW checks. */
+function readDOImage(file){
+  return shrinkPhoto(file, 2000, 0.9).then(function(d){
+    return fetch("/api/read", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({kind:"do", image:d})}).then(function(r){
+      if (r.status === 503) throw new Error("reading a photo is not switched on for this server. Upload the DO as a PDF instead");
+      if (r.status === 429) throw new Error("too many photo reads just now. Wait a minute and try again");
+      if (!r.ok) throw new Error("the photo could not be read");
+      return r.json();
+    }).then(function(j){
+      var res = parseDOText(String(j && j.text || ""));
+      res.photo = true; res.img = d;
+      return res;
+    });
+  });
+}
 function readDOFile(file){
+  if (/^image\//.test(file.type) || /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i.test(file.name)) return readDOImage(file);
   if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return file.text().then(parseDOText);
   return loadPdfJs().then(function(lib){ return file.arrayBuffer().then(function(buf){ return lib.getDocument({data:buf}).promise; }); }).then(function(pdf){
     var items = [], jobs = [];
@@ -1988,7 +2027,7 @@ function lastLocation(pc){ var l = S.reqs.filter(function(r){ return r.project =
 function scopeRadios(name, cur){ return ["ievo", "client"].map(function(k){ return '<label><input type="radio" name="' + name + '" value="' + k + '"' + (cur === k ? " checked" : "") + '>' + SCOPE[k] + '</label>'; }).join(""); }
 function radioVal(name){ var rs = document.getElementsByName(name); for (var i = 0; i < rs.length; i++) if (rs[i].checked) return rs[i].value; return ""; }
 function uploadBox(hint){
-  return '<div class="upl"><div class="row"><input id="f_dofile" type="file" accept=".pdf,.txt,.csv,application/pdf" onchange="onDOFile(this)"><button type="button" class="btn sm" onclick="loadSampleDO()">Use sample DO (demo)</button></div><div class="hint" id="do_status">' + hint + '</div><div id="do_box"></div>' +
+  return '<div class="upl"><div class="row"><input id="f_dofile" type="file" accept=".pdf,.txt,.csv,application/pdf,image/*" onchange="onDOFile(this)"><button type="button" class="btn sm" onclick="loadSampleDO()">Use sample DO (demo)</button></div><div class="hint" id="do_status">' + hint + '</div><div id="do_box"></div>' +
     '<details class="more" id="addhand"><summary>Add a proto code by hand</summary><div class="addcode"><div><label for="m_code">Proto code</label><input id="m_code" placeholder="e.g. PROTO_81751_V1_S2_L3 or ..._LHS"></div><div class="q"><label for="m_qty">Qty</label><input id="m_qty" inputmode="numeric"></div><div class="q"><label for="m_st">Accounts</label><select id="m_st"><option>Pending</option><option>Cleared</option></select></div><button type="button" class="btn sm" onclick="draftAddCode()">Add</button></div><div class="err" id="m_err"></div></details></div>';
 }
 /* draft: the DO being read on the form (new request, re-raise, or updated DO on the request page) */
@@ -2068,7 +2107,9 @@ function setDO(res, file){
   if (!draft.update && hd.project && !$("f_project").value && !projectOf(hd.project)) draft.pc = "";
   var noQty = res.lines.filter(function(l){ return l.qty === ""; }).length;
   st.className = "hint " + (res.lines.length ? "ok" : "bad");
-  st.textContent = res.lines.length ? "Read " + res.lines.length + " proto code(s) from " + file.name + "." + (noQty ? " Quantity not found for " + noQty + ": type it in." : "") + " Check every quantity before you submit." : "No proto codes found in " + file.name + ". If it is a scanned DO, add the codes by hand below.";
+  st.textContent = res.lines.length
+    ? "Read " + res.lines.length + " proto code(s) from " + file.name + "." + (noQty ? " Quantity not found for " + noQty + ": type it in." : "") + (res.photo ? " This came off a photo, so check every code and quantity against the DO before you submit." : " Check every quantity before you submit.")
+    : "No proto codes found in " + file.name + ". " + (res.photo ? "Try again with a straight-on photo in good light, or add the codes by hand below." : "If it is a scanned DO, add the codes by hand below.");
   renderDO();
 }
 /* a split code new to the project takes the DO's own Qty as its total (PMC can change it) */
@@ -2100,7 +2141,9 @@ function onDOFile(inp){
   var st = $("do_status"); st.className = "hint"; st.textContent = "Reading " + f.name + "...";
   readDOFile(f).then(function(res){
     setDO(res, f);
-    if (f.size <= 700 * 1024){ var fr = new FileReader(); fr.onload = function(){ if (draft && draft.file && draft.file.name === f.name) draft.file.data = fr.result; }; fr.readAsDataURL(f); }
+    /* what is kept for a photo is the shrunk JPEG, not the original, so the size is the shrunk one */
+    if (res.img){ if (draft && draft.file){ draft.file.data = res.img; draft.file.size = Math.round(res.img.length * 0.75); draft.file.img = true; } }
+    else if (f.size <= 700 * 1024){ var fr = new FileReader(); fr.onload = function(){ if (draft && draft.file && draft.file.name === f.name) draft.file.data = fr.result; }; fr.readAsDataURL(f); }
   }).catch(function(err){ st.className = "hint bad"; st.textContent = "Could not read " + f.name + ": " + err.message + ". You can add the proto codes by hand below."; });
 }
 var SAMPLE_DO = "Dispatch to Site\nProject PC2526_1402 | Hotel Aurelia - Furniture-BULK Order No. DISO/26-27/8131 |\nDate 09-Dec-2026 11:00:00\nBDC-PMC Surabhi Singh Contact Email\nOn Site POC Name Mr. Rakesh Verma\nOn Site POC No 9810098100\nShipping Address Hotel Aurelia, Sector 29, Gurugram\nPIN Code 122001\nPayment Mode Paid\n(01) King + Twin Room Furniture | PROTO_81751_V1_S2_L0 / Pending | Intronote : Vanity_RHS_Type 1_STONE | Qty : 40.00 | 4\n(02) Vanity Unit | PROTO_81760_V2_S2_L0 / Pending | Intronote : Vanity_LHS_Type 2 | Qty : 24.00 | 10\n(02) Vanity Unit | PROTO_81760_V2_S2_L1 / Pending | Intronote : Vanity_LHS_Type 2_STONE | Qty : 24.00 | 10\n(03) Wardrobe | PROTO_81772_V1 / Cleared | Intronote : Wardrobe_Type 1 | Qty : 60.00 | 20\n(04) Side Table | PROTO_81780_V1_S1_L0 / Pending | Intronote : Side_Table_Type 1 | Qty : 32.00 | 16";
@@ -2151,11 +2194,11 @@ function formView(type, r, presetPc){
       '<div class="row2"><div><label for="f_location">Project location *</label><input id="f_location" value="' + (r ? v("location") : esc(lastLocation(pc))) + '" placeholder="e.g. Gurugram site"></div><div><label for="f_do">DO number *</label><input id="f_do" value="' + v("doNo") + '" placeholder="Read from the DO, or type it"></div></div>' +
       '<div class="row2"><div><label>Freight scope *</label><div class="radios">' + scopeRadios("f_freight", r && r.freight) + '</div></div><div><label>Unloading scope *</label><div class="radios">' + scopeRadios("f_unload", r && r.unloading) + '</div></div></div>' +
       '<div class="row2"><div><label>Return journey scope *</label><div class="radios">' + scopeRadios("f_ret", r ? r.retScope || "ievo" : "ievo") + '</div><p class="note" style="margin:4px 0 0">Client-scope freight usually covers one way only, so the return is I.EVO scope unless the client pays both ways. Logistics can change this later.</p></div><div></div></div>' +
-      '<label for="f_dofile">Upload DO * <small>(PDF)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "The proto codes, quantities and Accounts status are read from the DO. Check them before you submit.");
+      '<label for="f_dofile">Upload DO * <small>(PDF or photo)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "Upload the DO as a PDF, or take a photo of it. The proto codes, quantities and Accounts status are read from it. Check them before you submit.");
   } else {
     html += '<div><label for="f_lot">Dispatch lot *</label><select id="f_lot">' + lotOptions(pc, r && r.lot) + '</select></div></div>' +
       '<div class="row2"><div><label for="f_do">DO number *</label><input id="f_do" value="' + v("doNo") + '" placeholder="Read from the DO, or type it"></div><div><label for="f_cont">Container size *</label><select id="f_cont"><option value="">Select...</option><option value="20"' + (r && r.containerSize === "20" ? " selected" : "") + '>20</option><option value="40"' + (r && r.containerSize === "40" ? " selected" : "") + '>40</option></select></div></div><p class="note" style="margin:0 0 8px">POD, FPOD, approx. weight, Incoterm, ETD, ETA, forwarder and CHA are added by Dinesh ji (Export Shipping). He can also change the container size.</p><label for="f_date">Dispatch date and time * <small>(mandatory, 72 hours notice needed)</small></label><input id="f_date" type="datetime-local" oninput="leadHint()" onchange="leadHint()"' + (r && r.dispatchDate ? ' value="' + toLocalInput(r.dispatchDate) + '"' : "") + '><div id="lead" class="hint"></div>' +
-      '<label for="f_dofile">Upload DO * <small>(PDF)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "The proto codes, quantities and Accounts status are read from the DO. Check them before you submit.");
+      '<label for="f_dofile">Upload DO * <small>(PDF or photo)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "Upload the DO as a PDF, or take a photo of it. The proto codes, quantities and Accounts status are read from it. Check them before you submit.");
   }
   if (info) html += '<label>Your reply to ' + esc(r.infoReq.by) + ' *</label><textarea id="f_reply" placeholder="e.g. Uploaded the corrected DO"></textarea>';
   html += '<div class="err" id="err"></div><div class="btns"><button class="btn ok" onclick="submitForm(\'' + type + '\',' + (r ? "'" + r.id + "'" : "null") + ')">' + (info ? "Send Update Back" : "Submit Request") + '</button><button class="btn" onclick="location.hash=\'#/dashboard\'">Cancel</button></div></div>';
