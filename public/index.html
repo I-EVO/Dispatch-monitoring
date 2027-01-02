@@ -3322,7 +3322,7 @@ function cexpPage(){
 var TRUCK_EXP = ["truck", "fuel", "toll", "parking", "food", "fooding", "loading", "challan", "maint", "air", "greasing", "washing", "puncture", "rto", "driver2", "misc"];
 /* a voucher or bill is required for these; maintenance, FASTag and challans are about the vehicle, so they go to the
    I.EVO fleet ledger (I.EVO trucks only); miscellaneous counts only after Logistics clicks Approve */
-var BILL_REQ = ["fuel", "toll", "parking", "food", "challan", "maint", "fastag", "loading", "air", "greasing", "washing", "puncture", "rto"], FLEET_TYPES = ["maint", "challan", "air", "greasing", "washing", "puncture", "rto"];
+var BILL_REQ = ["fuel", "toll", "parking", "food", "challan", "maint", "fastag", "loading", "air", "greasing", "washing", "puncture"], FLEET_TYPES = ["maint", "challan", "air", "greasing", "washing", "puncture", "rto"];
 var LEGS = {out:"Outbound", ret:"Return"};
 /* how the return leg's costs are shared: the saved return split, else I.EVO trucks to the fleet (less client-paid returns), vendor trucks to the delivery DOs */
 function retAlloc(r, t){
