@@ -6219,6 +6219,7 @@ function driverPage(id){
   if (!canDo("logistics")) return driversPage();
   var d = id === "new" ? {id:"", status:"Working"} : driverOf(id); if (!d) return driversPage();
   var b = d.id ? driverBusy(d.id) : null, trips = [];
+  drvDocDone = {}; if (d.docs) DRV_DOCS.forEach(function(t){ if (d.docs[t.k]) drvDocDone[t.k] = true; });
   if (d.id) S.reqs.forEach(function(r){ trucksOf(r).forEach(function(t){ if (!t.link && (t.driverId === d.id || t.driver2Id === d.id)) trips.push({r:r, t:t}); }); });
   var h = '<h2>' + (d.id ? esc(d.name) : "Add a Driver") + '</h2><p><a href="#/drivers">&larr; All drivers</a>' + (b ? ' &middot; ' + chip("Busy: " + b.why, "warn") : "") + '</p><div class="card"><h3>Driver</h3>' +
     '<div class="row2">' + drvField("dv_name", "Driver name *", d.name) + drvField("dv_ec", "E.code", d.ecode) + '</div>' +
@@ -6226,12 +6227,65 @@ function driverPage(id){
     '<div class="row2">' + drvField("dv_doj", "Date of joining", d.doj, "date") + drvField("dv_dob", "Date of birth", d.dob, "date") + '</div>' +
     '<div class="row2">' + drvField("dv_sal", "Salary per month (\u20b9)", d.salary, "number", ' min="0"') + drvField("dv_addr", "Address", d.address) + '</div>' +
     '<h3 style="margin-top:16px">Driving Licence</h3><div class="row2">' + drvField("dv_dl", "Licence no.", d.dlNo) + drvField("dv_dli", "Licence issue date", d.dlIssue, "date") + '</div><div class="row2">' + drvField("dv_dle", "Licence expiry date", d.dlExpiry, "date") + '<div><label>DL image</label><button type="button" class="camb" id="dv_dlb" onclick="drvDlCam()">' + (d.dlImg ? "Retake DL photo" : "Tap to photograph the licence") + '</button><div id="dv_dlp">' + (d.dlImg ? '<img src="' + d.dlImg.data + '" alt="Driving licence" style="max-width:100%;max-height:140px;border:1px solid var(--line)">' : "") + '</div><p class="mut" id="dv_dlo" style="margin:4px 0 0"></p></div></div>' +
+    '<h3 style="margin-top:16px">Documents <small class="mut">(mandatory: DL, Aadhaar, PAN, Cancel Cheque)</small></h3>' +
+    '<div id="dv_docchips" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">' + drvDocChips(d) + '</div>' +
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><select id="dv_doctype"><option value="">-- Select document --</option><option value="dl">Driving Licence</option><option value="aadhaar">Aadhaar Card</option><option value="pan">PAN Card</option><option value="cheque">Cancel Cheque</option></select><button class="btn pri" onclick="drvDocUpload()" id="dv_docbtn">Upload &amp; Read</button></div>' +
+    '<p class="mut" id="dv_docst" style="margin:0 0 8px"></p>' +
     '<h3 style="margin-top:16px">ID and Bank <small class="mut">(only Logistics and Super Admin see this page)</small></h3><div class="row2">' + drvField("dv_aad", "Aadhaar no", d.aadhaar, "", ' inputmode="numeric" autocomplete="off"') + drvField("dv_pan", "PAN", d.pan, "", ' style="text-transform:uppercase" autocomplete="off"') + '</div>' +
     '<div class="row2">' + drvField("dv_bn", "Bank name", d.bankName) + drvField("dv_ba", "Bank address", d.bankAddr) + '</div><div class="row2">' + drvField("dv_acc", "Bank account number", d.bankAcc, "", ' inputmode="numeric" autocomplete="off"') + drvField("dv_ifsc", "IFSC code", d.ifsc, "", ' style="text-transform:uppercase"') + '</div>' +
     '<div class="err" id="dv_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="drvSave(\'' + d.id + '\')">' + (d.id ? "Save Driver" : "Add Driver") + '</button><a class="btn" href="#/drivers">Cancel</a></div></div>';
   if (trips.length) h += '<div class="card"><h3>Trips (' + trips.length + ')</h3><div class="wrap"><table><tbody>' + trips.map(function(x){ return '<tr><td><a href="#/req/' + x.r.id + '">' + esc(x.r.doNo || x.r.id) + '</a></td><td>' + esc(x.t.no) + '</td><td>' + esc(x.t.dest || x.r.location) + '</td><td>' + (x.t.driverId === d.id ? "Driver 1" : "Driver 2") + '</td><td>' + esc(x.t.status) + '</td><td>' + (x.t.dispatchedAt ? fmt(x.t.dispatchedAt) : "-") + '</td></tr>'; }).join("") + '</tbody></table></div></div>';
   return h;
 }
+var DRV_DOCS = [{k:"dl",label:"Driving Licence"},{k:"aadhaar",label:"Aadhaar"},{k:"pan",label:"PAN"},{k:"cheque",label:"Cancel Cheque"}];
+function drvDocChips(d){
+  return DRV_DOCS.map(function(t){ var done = d.docs && d.docs[t.k]; return '<span class="chip ' + (done ? "ok" : "bad") + '">' + esc(t.label) + (done ? " Done" : " Missing") + '</span>'; }).join("");
+}
+function drvDocUpload(){
+  var type = gv("dv_doctype"); if (!type){ $("dv_docst").textContent = "Select a document type first."; return; }
+  var label = DRV_DOCS.filter(function(t){ return t.k === type; })[0].label;
+  $("dv_docst").textContent = ""; $("dv_docbtn").disabled = true;
+  camOpen("Photograph the " + label, function(m){
+    $("dv_docst").textContent = "Reading " + label + " with AI..."; $("dv_docbtn").disabled = true;
+    shrinkPhoto(dataUrlToFile(m.data, "doc.jpg"), 2000, 0.9).then(function(img){
+      return fetch("/api/drvdoc", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({image:img, type:type})}).then(function(res){ return res.json().then(function(j){ if (!res.ok) throw j; return j; }); });
+    }).then(function(j){
+      var f = j.fields || {}, filled = [];
+      if (type === "dl"){
+        if (f.dlNo && $("dv_dl")){ $("dv_dl").value = f.dlNo; filled.push("Licence no"); }
+        if (f.dlIssue && $("dv_dli")){ $("dv_dli").value = f.dlIssue; filled.push("Issue date"); }
+        if (f.dlExpiry && $("dv_dle")){ $("dv_dle").value = f.dlExpiry; filled.push("Expiry date"); }
+        if (f.name && $("dv_name") && !$("dv_name").value){ $("dv_name").value = f.name; filled.push("Name"); }
+        if (f.dob && $("dv_dob") && !$("dv_dob").value){ $("dv_dob").value = f.dob; filled.push("DOB"); }
+        drvEdit = m;
+        $("dv_dlp").innerHTML = '<img src="' + m.data + '" alt="Driving licence" style="max-width:100%;max-height:140px;border:1px solid var(--line)">';
+        $("dv_dlb").textContent = "Retake DL photo";
+      } else if (type === "aadhaar"){
+        if (f.aadhaar && $("dv_aad")){ $("dv_aad").value = f.aadhaar; filled.push("Aadhaar no"); }
+        if (f.name && $("dv_name") && !$("dv_name").value){ $("dv_name").value = f.name; filled.push("Name"); }
+        if (f.dob && $("dv_dob") && !$("dv_dob").value){ $("dv_dob").value = f.dob; filled.push("DOB"); }
+      } else if (type === "pan"){
+        if (f.pan && $("dv_pan")){ $("dv_pan").value = f.pan.toUpperCase(); filled.push("PAN"); }
+        if (f.name && $("dv_name") && !$("dv_name").value){ $("dv_name").value = f.name; filled.push("Name"); }
+        if (f.dob && $("dv_dob") && !$("dv_dob").value){ $("dv_dob").value = f.dob; filled.push("DOB"); }
+      } else if (type === "cheque"){
+        if (f.bankName && $("dv_bn")){ $("dv_bn").value = f.bankName; filled.push("Bank name"); }
+        if (f.bankAddr && $("dv_ba")){ $("dv_ba").value = f.bankAddr; filled.push("Bank address"); }
+        if (f.bankAcc && $("dv_acc")){ $("dv_acc").value = f.bankAcc; filled.push("Account no"); }
+        if (f.ifsc && $("dv_ifsc")){ $("dv_ifsc").value = f.ifsc.toUpperCase(); filled.push("IFSC"); }
+      }
+      drvDocDone[type] = true;
+      if ($("dv_docchips")) $("dv_docchips").innerHTML = drvDocChips({docs:drvDocDone});
+      $("dv_docst").textContent = filled.length ? "Filled: " + filled.join(", ") + ". Check the values." : "Could not read the fields. Fill them manually.";
+      $("dv_docbtn").disabled = false;
+    }).catch(function(e){
+      $("dv_docst").textContent = e && e.code === "not_configured" ? "AI not available. Fill the fields manually." : "Could not read. Try again or fill manually.";
+      $("dv_docbtn").disabled = false;
+    });
+  });
+  $("dv_docbtn").disabled = false;
+}
+var drvDocDone = {};
 function drvDlCam(){ camOpen("Photograph the driving licence", function(m){ drvEdit = m; $("dv_dlp").innerHTML = '<img src="' + m.data + '" alt="Driving licence" style="max-width:100%;max-height:140px;border:1px solid var(--line)">'; $("dv_dlb").textContent = "Retake DL photo"; var st = $("dv_dlo"); st.textContent = "Reading the licence number...";
   ocrDl(m.data).then(function(no){ if (!$("dv_dl")) return; if (no && !$("dv_dl").value){ $("dv_dl").value = no; st.textContent = "Licence number read from the photo. Check it."; } else st.textContent = no ? "Read " + no + " from the photo." : "Could not read the number. Type it."; }).catch(function(){ if ($("dv_dlo")) st.textContent = ""; }); }); }
 function drvSave(id){
@@ -6245,6 +6299,8 @@ function drvSave(id){
   var d = id ? driverOf(id) : {id:"DR" + now().toString(36)};
   Object.assign(d, {name:nm, ecode:v("dv_ec").trim(), phone:ph, status:v("dv_st"), doj:v("dv_doj"), dob:v("dv_dob"), salary:num(v("dv_sal")), address:v("dv_addr").trim(), dlNo:v("dv_dl").trim().toUpperCase(), dlIssue:v("dv_dli"), dlExpiry:v("dv_dle"), aadhaar:aad, pan:pan, bankName:v("dv_bn").trim(), bankAddr:v("dv_ba").trim(), bankAcc:v("dv_acc").replace(/\s/g, ""), ifsc:ifsc});
   if (drvEdit) d.dlImg = drvEdit; drvEdit = null;
+  if (!d.docs) d.docs = {};
+  DRV_DOCS.forEach(function(t){ if (drvDocDone[t.k]) d.docs[t.k] = true; });
   if (!id) S.drivers.push(d);
   /* trucks carrying this driver show the new name and phone */
   S.reqs.forEach(function(r){ trucksOf(r).forEach(function(t){ if (t.driverId === d.id){ t.driver = d.name; t.phone = d.phone; } if (t.driver2Id === d.id){ t.driver2 = d.name; t.phone2 = d.phone; } }); });
