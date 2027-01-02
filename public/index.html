@@ -1103,7 +1103,7 @@ function truckOf(r, tid){ return trucksOf(r).filter(function(t){ return t.tid ==
 /* Multi-site trucks: a truck booked on one DO (the host) can carry part loads of other DOs (guest legs, t.link).
    The truck itself (number, driver, water test, gate times) is kept on the host and copied to every leg.
    Each leg keeps its own loading list, documents, distance, ETA and delivery. */
-var PHYS = ["no", "transporter", "condition", "eta", "driver", "phone", "wt", "wtAt", "wtFails", "factoryIn", "factoryOut", "outNote", "size", "owner", "wtCert", "wtCerts", "gates", "papers", "gateReturns", "gateRaises", "papIssues", "kmRate", "driverId", "driver2", "phone2", "driver2Id", "fuelBasis", "costOk", "pis", "tripNo", "odo", "adv", "aseq", "advSettle", "att", "vb"];
+var PHYS = ["no", "transporter", "condition", "eta", "driver", "phone", "wt", "wtAt", "wtFails", "factoryIn", "factoryOut", "outNote", "size", "owner", "wtCert", "wtCerts", "gates", "papers", "gateReturns", "gateRaises", "papIssues", "kmRate", "driverId", "driver2", "phone2", "driver2Id", "fuelBasis", "costOk", "pis", "states", "tripNo", "odo", "adv", "aseq", "advSettle", "att", "vb"];
 function physKey(r, t){ return t.link ? t.link.rid + ":" + t.link.tid : r.id + ":" + t.tid; }
 function hostOf(r, t){ if (!t.link) return {r:r, t:t}; var hr = get(t.link.rid), ht = hr && truckOf(hr, t.link.tid); return ht ? {r:hr, t:ht} : {r:r, t:t}; }
 function sharedLegs(r, t){ var k = physKey(r, t), out = []; S.reqs.forEach(function(R){ trucksOf(R).forEach(function(T){ if (T.status !== "rejected" && physKey(R, T) === k) out.push({r:R, t:T}); }); }); return out; }
@@ -3002,7 +3002,7 @@ var EXP_TYPES = [
   {k:"greasing", label:"Greasing", on:"truck"},
   {k:"washing", label:"Washing", on:"truck"},
   {k:"puncture", label:"Puncture", on:"truck"},
-  {k:"rto", label:"RTO", on:"truck"},
+  {k:"rto", label:"Sundry", on:"truck"},
   {k:"driver2", label:"Second driver cost", on:"truck"},
   {k:"misc", label:"Miscellaneous", on:"truck"},
   {k:"cfreight", label:"Freight (forwarder / sea)", on:"container"},
@@ -3012,7 +3012,8 @@ var EXP_TYPES = [
   {k:"ievokm", label:"I.EVO truck per km (indicative)", on:"auto", imputed:true},
   {k:"fuelstd", label:"Fuel (mileage estimate)", on:"auto"}
 ];
-function expType(k){ return EXP_TYPES.filter(function(x){ return x.k === k; })[0] || {label:k}; }
+var FLEETDOC_TYPES = [{k:"insurance", label:"Insurance"}, {k:"vtax", label:"Taxes, permits and fees"}, {k:"emi", label:"EMI"}, {k:"urea", label:"Urea"}];
+function expType(k){ return EXP_TYPES.filter(function(x){ return x.k === k; })[0] || FLEETDOC_TYPES.filter(function(x){ return x.k === k; })[0] || {label:k}; }
 function inr(n){ return "₹" + (+n || 0).toLocaleString("en-IN", {maximumFractionDigits:2}); }
 function expSum(list){ var n = 0; list.forEach(function(x){ n += +x.amount || 0; }); return n; }
 function expOf(r, kind, ref){ return (r.expenses || []).filter(function(x){ return x.kind === kind && x.ref === ref; }); }
@@ -3138,6 +3139,7 @@ function lgAlerts(){
   }); });
   S.reqs.forEach(function(r){ if (r.type !== "domestic") return; trucksOf(r).forEach(function(t){ if (t.link || !confirmDue(t)) return; out.push({kind:"confirm", r:r, t:t, text:"I.EVO truck " + t.no + " has been back for 7 days. Check the actual costs against the indicative cost and confirm the trip cost."}); }); });
   s2Alerts().forEach(function(a){ out.push(a); });
+  staxAlerts().forEach(function(a){ out.push(a); });
   fleetAlerts().forEach(function(a){ out.push({kind:"renew", r:{id:"", doNo:"", type:"domestic"}, t:{tid:"", no:""}, href:a.href, bad:a.bad, text:a.text}); });
   (S.rfqs || []).forEach(function(q){ var R = q.rid ? get(q.rid) : null, rr = R || {id:"", doNo:"", type:"domestic"}, tt = {tid:"", no:""}, a = awardOf(q);
     if (q.status === "closed") out.push({kind:"bids", r:rr, t:tt, q:q, text:"Bidding closed on " + q.ref + " (" + q.from + " to " + q.to + "). " + shortlistText(q)});
@@ -3145,13 +3147,14 @@ function lgAlerts(){
   return out;
 }
 function lgAlertsOpen(){
-  var L = lgAlerts(), lab = {km:"Km needed", kmret:"Return km needed", reach:"Reaching today", unload:"Unloading", bills:"Bills due", gate:"Returned at the gate", plate:"Plate does not match", papers:"Paper issues", slow:"I.EVO truck slow", bids:"Choose a vendor", tbdel:"Record delivery", renew:"Vehicle / driver papers", confirm:"Confirm trip cost", odo:"Odometer reading", pod:"POD pending", vbill:"Vendor bill"};
+  var L = lgAlerts(), lab = {km:"Km needed", kmret:"Return km needed", reach:"Reaching today", unload:"Unloading", bills:"Bills due", gate:"Returned at the gate", plate:"Plate does not match", papers:"Paper issues", slow:"I.EVO truck slow", bids:"Choose a vendor", tbdel:"Record delivery", renew:"Vehicle / driver papers", confirm:"Confirm trip cost", odo:"Odometer reading", pod:"POD pending", vbill:"Vendor bill", stax:"State tax"};
   var body = L.length ? L.map(function(a, i){ var rid = a.r.id, tid = a.t.tid, k = "al_" + i, act = "";
     if (a.kind === "km") act = '<button class="btn sm pri" onclick="kmPopOpen(\'' + rid + '\',\'' + tid + '\')">Enter Km</button>';
     else if (a.kind === "kmret") act = '<button class="btn sm pri" onclick="kmRetOpen(\'' + rid + '\',\'' + tid + '\')">Enter Km</button>';
     else if (a.kind === "reach" || a.kind === "unload") act = '<input id="' + k + '" type="datetime-local" value="' + toLocalInput(now()) + '" aria-label="When" style="max-width:210px;margin:0"><button class="btn sm pri" onclick="lgMark(\'' + rid + '\',\'' + tid + '\',\'' + a.kind + '\',\'' + k + '\')">' + (a.kind === "reach" ? "Reached" : "Unloading started") + '</button>';
     else if (a.kind === "bills") act = '<button class="btn sm" onclick="closePop();xpGoTruck(\'' + tKey(a.r, a.t) + '\')">Truck sheet</button>';
     else if (a.kind === "odo" || a.kind === "vbill") act = '<button class="btn sm pri" onclick="closePop();xpGoTruck(\'' + tKey(a.r, a.t) + '\')">Open Truck Expenses</button>';
+    else if (a.kind === "stax") act = '<a class="btn sm" href="#/vehicles/' + ((vehicleOf(a.t.no) || {}).id || "") + '" onclick="closePop()">Open Vehicle</a>';
     else if (a.kind === "pod") act = '<a class="btn sm" href="#/req/' + rid + '" onclick="closePop()">Open DO</a>';
     else if (a.kind === "confirm") act = '<button class="btn sm pri" onclick="closePop();xpGoTruck(\'' + tKey(a.r, a.t) + '\')">Open Truck Expenses</button>';
     else if (a.kind === "renew") act = '<a class="btn sm" href="' + a.href + '" onclick="closePop()">Open</a>';
@@ -3183,6 +3186,7 @@ function fleetTrips(){
     by[key] = by[key] || {no:t.no, trips:[], km:0, proj:0, fleet:0};
     by[key].trips.push({r:r, t:t, km:km + (t.ret && t.ret.km ? t.ret.km : 0), proj:proj, fleet:fl}); by[key].km += km + (t.ret && t.ret.km ? t.ret.km : 0); by[key].proj += proj; by[key].fleet += fl;
   }); });
+  (S.fleetExp || []).forEach(function(e){ if (e.rid) return; var key = String(e.no || "").replace(/\s/g, "").toUpperCase(); if (!key) return; by[key] = by[key] || {no:e.no, trips:[], km:0, proj:0, fleet:0}; by[key].fleet += e.amount; });
   return Object.keys(by).map(function(k){ return by[k]; }).sort(function(a, b){ return (b.proj + b.fleet) - (a.proj + a.fleet); });
 }
 function fleetPage(){
@@ -3398,7 +3402,7 @@ function tSheet(r, t){
   var out = '<div class="tsheet" id="tsheet"><div class="phead"><h4 class="sbh" style="margin:0">Truck ' + esc(h.t.no) + tripChip(h.t) + ' <span class="mut" style="font-weight:400">' + esc(h.t.transporter || "") + (L.length > 1 ? ' &middot; ' + L.length + ' DOs' : "") + '</span></h4><strong>' + inr(expSum(ex.filter(function(e){ return !e.pending && e.auto !== "km"; }))) + '</strong></div>';
   out += (ed ? '<div class="row2" style="margin:6px 0 0"><div><label for="ts_own">Truck owner *</label><select id="ts_own" onchange="setOwner(\'' + r.id + '\',\'' + t.tid + '\',this.value)"><option value="">Select...</option><option value="ievo"' + (h.t.owner === "ievo" ? " selected" : "") + '>I.EVO truck</option><option value="vendor"' + (h.t.owner === "vendor" ? " selected" : "") + '>Vendor truck</option></select></div><div><p class="mut" style="margin:26px 0 0">' + (h.t.totalKm ? 'Total trip ' + h.t.totalKm + ' km' : "") + (h.t.ret && h.t.ret.km ? (h.t.totalKm ? ' &middot; ' : "") + 'return ' + h.t.ret.km + ' km' : "") + '</p></div></div>' : "") + foodBox(r, t) + billsBox(r, t);
   if (h.t.owner === "ievo") out += '<div class="kmrate"><div class="row2"><div><label for="ts_rate">Per-km charge for this I.EVO truck (\u20b9) *</label><input id="ts_rate" type="number" min="1" step="0.5" value="' + (h.t.kmRate || "") + '"' + (ed ? "" : " disabled") + '></div><div>' + (ed ? '<label>&nbsp;</label><button class="btn" onclick="kmRateSave(\'' + r.id + '\',\'' + t.tid + '\')">Save Per-km Charge</button>' : "") + '</div></div><div class="err" id="ts_rerr"></div><p class="note" style="margin:4px 0 0">' + (h.t.kmRate ? 'Indicative cost: per-km charge x total km, outbound' + (h.t.ret ? ' and return' : "") + '. It is shown for reference and not counted in project cost; the actual expenses below are. ' : '<strong>Not set yet.</strong> ') + rateHint() + '</p></div>';
-  out += stdBox(r, t, h, ed) + piBox(r, t, h, ed) + vbBox(r, t, h, ed) + odoBox(r, t, h, ed) + advBox(r, t, h, ed) + '<div class="btns" style="justify-content:flex-start;margin-top:8px"><button class="btn sm" onclick="tripPdf(\'' + r.id + '\',\'' + t.tid + '\')">Download Trip Sheet PDF</button></div>';
+  out += stateTripBox(r, t, h) + stdBox(r, t, h, ed) + piBox(r, t, h, ed) + vbBox(r, t, h, ed) + odoBox(r, t, h, ed) + advBox(r, t, h, ed) + '<div class="btns" style="justify-content:flex-start;margin-top:8px"><button class="btn sm" onclick="tripPdf(\'' + r.id + '\',\'' + t.tid + '\')">Download Trip Sheet PDF</button></div>';
   if (h.t.owner === "ievo"){ var fbv = fuelBasis(h.t), fe = fuelEst(h.t, h.t.totalKm || h.t.km);
     out += '<div class="kmrate"><div class="row2"><div><label for="ts_fb">Fuel cost counted from</label><select id="ts_fb"' + (ed ? ' onchange="fuelBasisSet(\'' + r.id + '\',\'' + t.tid + '\',this.value)"' : " disabled") + '><option value="bills"' + (fbv === "bills" ? " selected" : "") + '>Fuel bills (actual)</option><option value="mileage"' + (fbv === "mileage" ? " selected" : "") + '>Mileage estimate</option></select></div><div><p class="note" style="margin:22px 0 0">' + (fe ? 'Estimate at the start of the trip: ' + fe.litres + ' litres, ' + inr(fe.amount) + ' (' + (h.t.totalKm || h.t.km) + ' km / ' + fe.mileage + ' km per litre x ' + inr(fe.price) + ').' : 'No estimate: the km, or the vehicle&rsquo;s mileage and fuel price on the Vehicles page, are missing.') + '</p></div></div><p class="note" style="margin:4px 0 0">Bills are the actual cost. Where bills are not all in, use the mileage estimate. Only one of the two is counted in project cost.</p></div>'; }
   var pend = (h.t.texp || []).filter(function(e){ return e.pending; }); if (pend.length) out += '<div class="banner warn" style="margin:10px 0 0">' + pend.length + ' Miscellaneous expense(s) waiting for approval. They count in the cost only after you approve them.</div>';
@@ -4788,7 +4792,7 @@ function domActions(r){
       planUsed = !!planSb;
       var h = '<h4 class="sec sbh">Book Trucks' + planSb + '</h4><p>Find and book the trucks for this project, and fill in each truck and driver. <span class="mut">Planned by Dispatch: ' + esc(r.vehicleSize || "-") + '</span><br><strong style="color:' + (d.short > 0 ? 'var(--red)' : 'var(--ok)') + '">Needed: ' + d.need + ' &middot; Booked: ' + d.at.length + ' &middot; Water test done: ' + d.at.filter(function(t){ return t.wt === "passed"; }).length + '</strong></p>';
       var rm = d.at.filter(function(t){ return t.status === "booked" && t.wt !== "passed"; });
-      if (d.short > 0) h += findTruckPanel(r) + '<div class="addtruck" id="addtruck"><h4>Add a Truck (' + (d.at.length + 1) + ' of ' + d.need + ')</h4><label for="a_vs">For planned vehicle *</label><select id="a_vs">' + slotOptions(r) + '</select><div class="row2"><div><label>Truck number *</label><input id="a_no" placeholder="e.g. UP15 AT 4421"></div><div><label>Transporter / vendor *</label><input id="a_tr" placeholder="e.g. Sharma Roadways"></div></div><div class="row2"><div><label>Truck condition *</label><select id="a_cond"><option value="">Select...</option><option>Good</option><option>Average</option><option>Poor (needs checking)</option></select></div><div><label>ETA at facility *</label><input id="a_eta" type="datetime-local"></div></div><div id="a_vdrv"><div class="row2"><div><label for="a_driver">Driver 1 name <small>(can be added later)</small></label><input id="a_driver"></div><div><label for="a_phone">Driver 1 phone <small>(10 digits)</small></label><input id="a_phone" inputmode="numeric"></div></div><div class="row2"><div><label for="a_n2">Driver 2 name <small>(optional)</small></label><input id="a_n2"></div><div><label for="a_p2">Driver 2 phone</label><input id="a_p2" inputmode="numeric"></div></div></div><div id="a_idrv" hidden><div class="row2"><div><label for="a_d1">Driver 1 <small>(from Drivers; can be added later)</small></label><select id="a_d1">' + driverOpts("", "") + '</select></div><div><label for="a_d2">Driver 2 <small>(optional)</small></label><select id="a_d2">' + driverOpts("", "").replace("Add later", "None") + '</select></div></div></div><div class="row2"><div><label for="a_own">Truck owner *</label><select id="a_own" onchange="ownToggle()"><option value="">Select...</option><option value="ievo">I.EVO truck</option><option value="vendor">Vendor truck</option></select></div><div><label for="a_km">Km to site <small>(if known now; asked again at release)</small></label><input id="a_km" type="number" min="1" placeholder="e.g. 400">' + llmBtn("route", r.id, "", "a_km") + '</div></div><div id="a_ratew" hidden><label for="a_rate">Per-km charge for this I.EVO truck (\u20b9) *</label><input id="a_rate" type="number" min="1" step="0.5" placeholder="Enter the per-km charge" style="max-width:260px"><p class="note" style="margin:4px 0 0">Imputed cost = per-km charge x total km. It is carried to the return trip and remembered for this vehicle. ' + rateHint() + '</p></div><input type="hidden" id="a_award"><div id="a_note2" style="margin:8px 0 0"></div><label>Truck location now <small>(optional)</small></label><input id="a_loc" placeholder="e.g. Transporter yard, Manesar"><div class="err" id="err"></div><div class="btns">' + b("+ Add Truck", "pri", "act('TRadd'," + id + ")") + '</div></div>';
+      if (d.short > 0) h += findTruckPanel(r) + '<div class="addtruck" id="addtruck"><h4>Add a Truck (' + (d.at.length + 1) + ' of ' + d.need + ')</h4><label for="a_vs">For planned vehicle *</label><select id="a_vs">' + slotOptions(r) + '</select><div class="row2"><div><label>Truck number *</label><input id="a_no" placeholder="e.g. UP15 AT 4421" oninput="stDraw()"></div><div><label>Transporter / vendor *</label><input id="a_tr" placeholder="e.g. Sharma Roadways"></div></div><div class="row2"><div><label>Truck condition *</label><select id="a_cond"><option value="">Select...</option><option>Good</option><option>Average</option><option>Poor (needs checking)</option></select></div><div><label>ETA at facility *</label><input id="a_eta" type="datetime-local" onchange="stDraw()"></div></div><div id="a_vdrv"><div class="row2"><div><label for="a_driver">Driver 1 name <small>(can be added later)</small></label><input id="a_driver"></div><div><label for="a_phone">Driver 1 phone <small>(10 digits)</small></label><input id="a_phone" inputmode="numeric"></div></div><div class="row2"><div><label for="a_n2">Driver 2 name <small>(optional)</small></label><input id="a_n2"></div><div><label for="a_p2">Driver 2 phone</label><input id="a_p2" inputmode="numeric"></div></div></div><div id="a_idrv" hidden><div class="row2"><div><label for="a_d1">Driver 1 <small>(from Drivers; can be added later)</small></label><select id="a_d1">' + driverOpts("", "") + '</select></div><div><label for="a_d2">Driver 2 <small>(optional)</small></label><select id="a_d2">' + driverOpts("", "").replace("Add later", "None") + '</select></div></div></div><div class="row2"><div><label for="a_own">Truck owner *</label><select id="a_own" onchange="ownToggle()"><option value="">Select...</option><option value="ievo">I.EVO truck</option><option value="vendor">Vendor truck</option></select></div><div><label for="a_km">Km to site <small>(if known now; asked again at release)</small></label><input id="a_km" type="number" min="1" placeholder="e.g. 400" oninput="stDraw()">' + llmBtn("route", r.id, "", "a_km") + '</div></div>' + stBox(r) + '<div id="a_ratew" hidden><label for="a_rate">Per-km charge for this I.EVO truck (\u20b9) *</label><input id="a_rate" type="number" min="1" step="0.5" placeholder="Enter the per-km charge" style="max-width:260px"><p class="note" style="margin:4px 0 0">Imputed cost = per-km charge x total km. It is carried to the return trip and remembered for this vehicle. ' + rateHint() + '</p></div><input type="hidden" id="a_award"><div id="a_note2" style="margin:8px 0 0"></div><label>Truck location now <small>(optional)</small></label><input id="a_loc" placeholder="e.g. Transporter yard, Manesar"><div class="err" id="err"></div><div class="btns">' + b("+ Add Truck", "pri", "act('TRadd'," + id + ")") + '</div></div>';
       if (!r.sent){
         h += '<div class="err" id="err_done"></div>';
         if (d.short <= 0) h += '<div class="btns">' + b("Booking Done, Send For Water Test", "ok", "act('D2ok'," + id + ")") + '</div>';
@@ -4935,10 +4939,13 @@ function act(name, id, tid){
       var nt = {tid:"T" + r.tseq, vslot:vsl, size:vsz, plan:JSON.parse(JSON.stringify(r.vehicles[vsl].items || [])), no:no, transporter:trn, condition:cond, eta:new Date(eta).getTime(), driver:drv, phone:ph, location:loc, wt:"pending", status:"booked", ack:true, owner:aown};
       Object.assign(nt, dset);
       if (akm !== "") nt.km = Math.round(+akm);
+      var ast = val("a_states").split(",").filter(Boolean), stw = [];
+      if (ast.length){ nt.states = ast; if (aown === "ievo"){ stw = stateCheck(no, ast, tripWindow(nt.eta, nt.km || 0)); } }
       if (aown === "ievo"){ nt.kmRate = Math.round(+arate * 100) / 100; var fv0 = vehicleOf(no); if (fv0) fv0.rate = nt.kmRate; else S.vehicles.push({id:"FV" + now().toString(36), no:no, size:vsz, body:"Closed body", rate:nt.kmRate, active:true}); }
       if (awq){ var awd = awardOf(awq); nt.award = {rfq:awq.id, ref:awq.ref, idx:awi, vid:awd.vid, rate:awd.rates[awi]}; nt.texp = [{id:"X1", t:now(), by:me().name, type:"truck", owner:"vendor", amount:awd.rates[awi], note:"Truck Bids " + awq.ref + " award, " + vendorOf(awd.vid).name, leg:"out", bills:[], auto:"award"}]; nt.xseq = 1; }
       r.trucks.push(nt);
       tMat(r, nt);
+      if (stw.length){ addLog(r, "Booked with a state tax warning for " + no + ": " + stw.map(function(x){ return x.txt; }).join("; ")); mail(r, ["logistics"], "State tax not in order: " + no, "Truck " + no + " was booked for DO " + (r.doNo || r.id) + ". " + stw.map(function(x){ return x.txt; }).join("; ") + ". Pay the tax before the truck enters.", "alert"); }
       addLog(r, "Truck booked: " + no + " for V" + (vsl + 1) + " (" + vsz + ", " + trn + "), " + (drv ? "driver " + drv + " " + ph + (nt.driver2 ? " and " + nt.driver2 : "") : "driver to be added") + ". Planned: " + planText(nt.plan)); addTrack(r, "Truck booked", "ETA " + fmt(nt.eta), null, nt);
       if (r.sent) mail(r, ["logistics", "dispatch", "quality"], "Extra truck booked: " + no, "Truck " + no + " (" + (drv ? drv + " " + ph + ", " : "") + "ETA " + fmt(nt.eta) + ") booked for " + r.id + ". It goes straight to the water test.");
       domRecalc(r); save(); render(); toast("Truck " + no + " added (" + activeTrucks(r).length + " of " + (r.trucksNeeded || 1) + ")"); return;
@@ -5748,7 +5755,7 @@ function bookFill(o){
   var n = $("a_note2"); if (n) n.innerHTML = o.award ? chip("From Truck Bids award " + esc(o.ref) + ": " + inr(o.amt) + " freight goes into truck expenses", "ok") : o.own === "ievo" ? chip("I.EVO truck from the fleet", "blue") : "";
   if (!o.no){ var x = $("a_no"); if (x) x.focus(); }
 }
-function ownToggle(){ var w = $("a_ratew"), o = $("a_own"); if (w && o) w.hidden = o.value !== "ievo"; var iv = o && o.value === "ievo"; if ($("a_idrv")) $("a_idrv").hidden = !iv; if ($("a_vdrv")) $("a_vdrv").hidden = iv; }
+function ownToggle(){ var w = $("a_ratew"), o = $("a_own"); if (w && o) w.hidden = o.value !== "ievo"; var iv = o && o.value === "ievo"; if ($("a_idrv")) $("a_idrv").hidden = !iv; if ($("a_vdrv")) $("a_vdrv").hidden = iv; stDraw(); }
 function fleetUse(rid, slot, vid){ var v = (S.vehicles || []).filter(function(x){ return x.id === vid; })[0]; if (!v) return; bookFill({slot:slot, no:v.no, tr:"I.EVO", own:"ievo", rate:v.rate || ""}); }
 function awardSlotsLeft(q){
   var a = awardOf(q); if (!a) return [];
@@ -6069,7 +6076,7 @@ var SHEET_SIZES = ["Pickup", "8 Feet", "10 Feet", "14 Feet", "17 Feet", "19 Feet
 var BODIES = ["Closed body", "Open body"];
 var DRV_STATUS = ["Working", "On leave", "Left"];
 var PAY_MODES = ["Cash", "Card", "UPI", "Driver advance"];
-var PAPERS_V = [["ins", "Insurance"], ["puc", "PUC"], ["sp", "State permit"], ["np", "National permit"], ["fit", "Fitness"], ["tax", "Yearly tax"], ["acA", "Authorization certificate Part A"], ["acB", "Authorization certificate Part B"]];
+var PAPERS_V = [["ins", "Insurance"], ["puc", "PUC"], ["sp", "State permit"], ["np", "National permit"], ["fit", "Fitness"], ["tax", "Yearly tax"], ["acA", "Authorization certificate Part A"], ["acB", "Authorization certificate Part B"], ["npa", "NP authorisation"]];
 /* size in feet from any label: "32 Feet", "Large truck (20 ft)", "Pickup" (0) */
 function sizeFeet(s){ s = String(s || ""); if (/pick\s*up|pickup/i.test(s)) return 0; var m = s.match(/(\d+)\s*(ft|feet|foot)/i) || s.match(/(\d+)/); return m ? +m[1] : null; }
 function sameSize(a, b){ var x = sizeFeet(a), y = sizeFeet(b); return x != null && y != null ? x === y : String(a) === String(b); }
@@ -6169,7 +6176,7 @@ var vehDocs = {};
 function vehiclesPage(){
   if (!canDo("logistics")) return '<div class="banner">Vehicles are kept by Logistics.</div>';
   var V = (S.vehicles || []).slice().sort(function(a, b){ return (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.no.localeCompare(b.no); });
-  var h = '<h2>I.EVO Vehicles</h2><p class="note">Every field of the Logistics sheet (Vehicle Details and Vehicle Service Record). Logistics checks this fleet first for every DO. ' + importBtn() + '</p>';
+  var h = '<h2>I.EVO Vehicles</h2><p class="note">Every field of the Logistics sheet (Vehicle Details and Vehicle Service Record). Logistics checks this fleet first for every DO. ' + importBtn() + '</p>' + docsBulkCard();
   h += '<div class="card"><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Size</th><th>Make &amp; model</th><th class="n">Km reading</th><th>Service</th><th>Papers</th><th>Now</th></tr></thead><tbody>' + (V.length ? V.map(function(v){ var c = vCalc(v), b = vehicleBusy(v), pf = PAPERS_V.map(function(p){ var f = dueFlag(v[p[0] + "Renew"], 15); return f ? chip(p[1] + " " + f.txt, f.bad ? "bad" : "warn") : ""; }).join(" ");
     return '<tr class="' + (v.active ? "" : "off") + '"><td><a href="#/vehicles/' + v.id + '"><strong>' + esc(v.no) + '</strong></a><div class="mut">' + esc(v.regCo || "") + '</div></td><td>' + esc(v.size) + '<div class="mut">' + esc(v.body || "") + '</div></td><td>' + esc(v.make || "-") + '</td><td class="n">' + (v.odo != null ? v.odo.toLocaleString("en-IN") : "-") + '</td><td>' + (c.kmLeft != null ? (c.kmLeft <= 1000 ? chip(c.kmLeft <= 0 ? "Service overdue" : c.kmLeft + " km left", c.kmLeft <= 0 ? "bad" : "warn") : c.kmLeft.toLocaleString("en-IN") + " km left") : '<span class="mut">-</span>') + '</td><td>' + (pf || '<span class="mut">OK</span>') + '</td><td>' + (!v.active ? chip("Inactive", "grey") : b ? chip("Busy", "warn") + ' <span class="mut">' + esc(b.why) + '</span>' : chip("Free", "ok")) + '</td></tr>'; }).join("") : '<tr><td colspan="7" class="mut">No vehicles yet.</td></tr>') + '</tbody></table></div><div class="btns" style="justify-content:flex-start"><a class="btn pri" href="#/vehicles/new">+ Add Vehicle</a></div></div>';
   return h;
@@ -6190,9 +6197,9 @@ function vehiclePage(id){
     '<h3 style="margin-top:16px">Running Cost <small class="mut">(as in the sheet)</small></h3>' +
     r2(f("vh_emi", "EMI per month (\u20b9)", v.emi, "number", ' min="0"'), f("vh_ep", "EMI principal (\u20b9)", v.emiPrin, "number", ' min="0"')) +
     r2(f("vh_ei", "EMI interest (\u20b9)", v.emiInt, "number", ' min="0"'), f("vh_ty", "No. of tyres", v.tyres, "number", ' min="0"')) +
-    r2(f("vh_tk", "Tyre cost per km (\u20b9) <small>(blank: 10,250 x tyres / 75,000)</small>", v.tyreKm, "number", ' min="0" step="0.01"'), f("vh_ur", "Urea per km (\u20b9)", v.urea, "number", ' min="0" step="0.01"')) +
+    r2(f("vh_tk", "Tyre cost per km (\u20b9) <small>(blank: 10,250 x tyres / 75,000)</small>", v.tyreKm, "number", ' min="0" step="0.01"'), f("vh_ur", "Urea per km (\u20b9) <small>(blank: rule for the size" + (ureaRule(v).rate != null ? ", \u20b9" + ureaRule(v).rate : "") + ")</small>", v.urea, "number", ' min="0" step="0.01"')) +
     r2(f("vh_iy", "Insurance per year (\u20b9)", v.insYear, "number", ' min="0"'), f("vh_mi", "Mileage (km per litre)", v.mileage, "number", ' min="0" step="0.01"')) +
-    r2(f("vh_fp", "Average fuel cost (\u20b9 per litre)", v.fuelPrice, "number", ' min="0" step="0.01"'), f("vh_rto", "RTO expense per km (\u20b9)", v.rtoKm, "number", ' min="0" step="0.01"')) +
+    r2(f("vh_fp", "Average fuel cost (\u20b9 per litre)", v.fuelPrice, "number", ' min="0" step="0.01"'), f("vh_rto", "Sundry expense per km (\u20b9)", v.rtoKm, "number", ' min="0" step="0.01"')) +
     r2(f("vh_rate", "Per-km charge (\u20b9, indicative)", v.rate, "number", ' min="0" step="0.5"')) +
     (v.id ? '<p class="note">Worked out as in the sheet: EMI per day ' + (c.emiDay != null ? inr(c.emiDay) : "-") + ' (EMI / 24) &middot; EMI interest per day ' + (c.intDay != null ? inr(c.intDay) : "-") + ' (interest / 24) &middot; tyre ' + (c.tyreKm != null ? inr(c.tyreKm) : "-") + ' per km &middot; insurance and papers ' + (c.insDay != null ? inr(c.insDay) : "-") + ' per day (yearly / 365 + 2,500 / 365) &middot; fuel ' + (c.fuelKm != null ? inr(c.fuelKm) : "-") + ' per km (fuel price / mileage).</p>' : "") +
     '<h3 style="margin-top:16px">Service</h3>' + r2(f("vh_sk", "Last service at (km)", v.lastSvcKm, "number", ' min="0"'), f("vh_sd", "Last service date", v.lastSvcDate, "date")) +
@@ -6200,6 +6207,7 @@ function vehiclePage(id){
     '<h3 style="margin-top:16px">Papers</h3>' + r2(f("vh_insco", "Insurance company", v.insCo), f("vh_pol", "Insurance policy no", v.policy)) +
     PAPERS_V.map(function(p){ var fl = dueFlag(v[p[0] + "Renew"], 15); return '<div class="row2">' + f("vh_" + p[0] + "I", p[1] + ": issue date", v[p[0] + "Issue"], "date") + '<div><label for="vh_' + p[0] + 'R">' + p[1] + ': renewal date ' + (fl ? chip(fl.txt, fl.bad ? "bad" : "warn") : "") + '</label><input id="vh_' + p[0] + 'R" type="date" value="' + esc(v[p[0] + "Renew"] || "") + '"></div></div>'; }).join("") +
     '<div class="err" id="vh_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="vehSave(\'' + v.id + '\')">' + (v.id ? "Save Vehicle" : "Add Vehicle") + '</button>' + (v.id ? '<button class="btn ' + (v.active ? "bad" : "ok") + '" onclick="vehToggle(\'' + v.id + '\')">' + (v.active ? "Deactivate" : "Reactivate") + '</button>' : "") + '<a class="btn" href="#/vehicles">Cancel</a></div></div>';
+  if (v.id) h = h.replace('<div class="card"><h3>Basic Details</h3>', vDocsCard(v) + ureaCard(v) + '<div class="card"><h3>Basic Details</h3>');
   return h;
 }
 function vehSave(id){
@@ -6213,7 +6221,7 @@ function vehSave(id){
     emi:num(g("vh_emi")), emiPrin:num(g("vh_ep")), emiInt:num(g("vh_ei")), tyres:num(g("vh_ty")), tyreKm:num(g("vh_tk")), urea:num(g("vh_ur")), insYear:num(g("vh_iy")), mileage:num(g("vh_mi")), fuelPrice:num(g("vh_fp")), rtoKm:num(g("vh_rto")), rate:num(g("vh_rate")), lastSvcKm:num(g("vh_sk")), lastSvcDate:g("vh_sd"), insCo:g("vh_insco").trim(), policy:g("vh_pol").trim()});
   PAPERS_V.forEach(function(p){ v[p[0] + "Issue"] = g("vh_" + p[0] + "I"); v[p[0] + "Renew"] = g("vh_" + p[0] + "R"); });
   if (!id) S.vehicles.push(v);
-  save(); location.hash = "#/vehicles"; toast(id ? "Vehicle saved" : no + " added");
+  save(); if (id){ location.hash = "#/vehicles"; toast("Vehicle saved"); } else { location.hash = "#/vehicles/" + v.id; toast(no + " added. Now upload its documents."); }
 }
 
 /* ---------- drivers on a truck: truck first, driver after ---------- */
@@ -6396,6 +6404,257 @@ function fleetAlerts(){
 /* ---------- indicative cost (the Logistics sheet's standard cost), never counted in project cost ----------
    Shown against the actuals as they arrive. Once an I.EVO truck is back and 7 days have passed (the bills window),
    Logistics confirms the trip's cost. */
+
+/* =====================================================================
+   Vehicle documents: photo upload, AI reading, history, fleet ledger;
+   urea rule by size; state taxes and the route check at booking.
+   ===================================================================== */
+var STATES = [["AN","Andaman and Nicobar"],["AP","Andhra Pradesh"],["AR","Arunachal Pradesh"],["AS","Assam"],["BR","Bihar"],["CG","Chhattisgarh"],["CH","Chandigarh"],["DD","Dadra and Nagar Haveli and Daman and Diu"],["DL","Delhi"],["GA","Goa"],["GJ","Gujarat"],["HR","Haryana"],["HP","Himachal Pradesh"],["JK","Jammu and Kashmir"],["JH","Jharkhand"],["KA","Karnataka"],["KL","Kerala"],["LA","Ladakh"],["LD","Lakshadweep"],["MP","Madhya Pradesh"],["MH","Maharashtra"],["MN","Manipur"],["ML","Meghalaya"],["MZ","Mizoram"],["NL","Nagaland"],["OD","Odisha"],["PY","Puducherry"],["PB","Punjab"],["RJ","Rajasthan"],["SK","Sikkim"],["TN","Tamil Nadu"],["TS","Telangana"],["TR","Tripura"],["UP","Uttar Pradesh"],["UK","Uttarakhand"],["WB","West Bengal"]];
+var ST_ALIAS = {orissa:"OD", or:"OD", pondicherry:"PY", uttaranchal:"UK", ua:"UK", tg:"TS", dn:"DD", nctofdelhi:"DL", newdelhi:"DL", delhincr:"DL", jammuandkashmir:"JK", jammukashmir:"JK", damananddiu:"DD", dadraandnagarhaveli:"DD", andamanandnicobarislands:"AN"};
+function stKey(s){ return String(s || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, ""); }
+function stCode(s){ var k = stKey(s); if (!k) return ""; if (ST_ALIAS[k]) return ST_ALIAS[k]; for (var i = 0; i < STATES.length; i++){ if (stKey(STATES[i][1]) === k || STATES[i][0].toLowerCase() === k) return STATES[i][0]; } return ""; }
+function stName(c){ var x = STATES.filter(function(s){ return s[0] === c; })[0]; return x ? x[1] : c; }
+function homeState(no){ var p = plateKey(no).slice(0, 2); return STATES.some(function(s){ return s[0] === p; }) ? p : ""; }
+/* the destination's state, when the site address names one */
+function stInText(txt){ var k = " " + String(txt || "").toLowerCase().replace(/[^a-z]+/g, " ") + " ", hit = ""; STATES.forEach(function(s){ if (!hit && k.indexOf(" " + s[1].toLowerCase() + " ") >= 0) hit = s[0]; }); return hit; }
+
+/* ---------- urea: fixed rupees per km by size (BS-VI trucks only); the vehicle's own figure wins ---------- */
+var UREA_STD0 = {"Pickup":0.17, "8 Feet":0.20, "10 Feet":0.22, "14 Feet":0.25, "17 Feet":0.30, "19 Feet":0.32, "20 Feet":0.34, "21 Feet":0.34, "22 Feet":0.37, "24 Feet":0.40, "32 Feet":0.53, "40 Feet Trailer":0.69};
+function ureaStd(){ if (!S.ureaStd) S.ureaStd = JSON.parse(JSON.stringify(UREA_STD0)); return S.ureaStd; }
+function ureaRule(v){
+  if (v.norms && !/VI|6/i.test(v.norms)) return {rate:0, why:"no urea: " + v.norms};
+  var t = ureaStd(), r = t[v.size]; if (r == null){ var f = sizeFeet(v.size); Object.keys(t).forEach(function(k){ if (r == null && sizeFeet(k) === f) r = t[k]; }); }
+  return r == null ? {rate:null, why:"no rule for " + (v.size || "this size")} : {rate:r, why:"rule for " + v.size};
+}
+function ureaKm(v){ return v.urea != null ? v.urea : ureaRule(v).rate; }
+function ureaCard(v){
+  var u = ureaRule(v), t = ureaStd(), since = now() - 90 * 24 * H, issued = 0, km = 0;
+  (v.docs || []).forEach(function(d){ if (d.type === "urea" && !d.void && (isoDay(d.fields.date) || d.at) >= since) issued += +d.fields.amount || 0; });
+  S.reqs.forEach(function(r){ trucksOf(r).forEach(function(T){ if (T.link || T.owner !== "ievo" || plateKey(T.no) !== plateKey(v.no) || !(T.dispatchedAt >= since)) return; km += (T.totalKm || T.km || 0) + (T.ret && T.ret.km ? T.ret.km : 0); }); });
+  (S.localMoves || []).forEach(function(m){ if (plateKey(m.vehicle) === plateKey(v.no) && m.out >= since && m.odoOut != null && m.odoIn != null) km += m.odoIn - m.odoOut; });
+  var rate = ureaKm(v), std = rate != null ? Math.round(rate * km * 100) / 100 : null;
+  var h = '<div class="card"><h3>Urea</h3><p class="note" style="margin:0 0 6px">Standard: <strong>' + (rate != null ? inr(rate) + ' per km' : "not set") + '</strong> ' + (v.urea != null ? '(this vehicle&rsquo;s own figure)' : '(' + esc(u.why) + ')') + '. Urea issued from the store comes in as an ITR upload and goes to this vehicle&rsquo;s fleet ledger.</p>';
+  if (issued || km) h += '<p style="margin:0">Last 90 days: issued ' + inr(issued) + ' for ' + km.toLocaleString("en-IN") + ' km run' + (std != null ? '; standard ' + inr(std) + (std > 0 && issued > std * 1.25 ? ' ' + chip("More than 25% over the standard", "bad") : issued ? ' ' + chip("Within the standard", "ok") : "") : "") + '.</p>';
+  h += '<details class="ask"><summary>Urea rule by size (\u20b9 per km, all vehicles)</summary><div class="row2">' + SHEET_SIZES.map(function(s, i){ return '<div><label for="ur_' + i + '">' + esc(s) + '</label><input id="ur_' + i + '" type="number" min="0" step="0.01" value="' + (t[s] != null ? t[s] : "") + '"></div>'; }).join("") + '</div><p class="note">Default: urea about 4% of diesel litres at \u20b960 a litre, over typical mileage for the size. Trucks below BS-VI (from the RC) use none.</p><div class="btns" style="justify-content:flex-start"><button class="btn" onclick="ureaSave()">Save Urea Rule</button></div></details>';
+  return h + '</div>';
+}
+function ureaSave(){ if (!canDo("logistics")) return; var t = {}, bad = false; SHEET_SIZES.forEach(function(s, i){ var x = gv("ur_" + i); if (x === "") return; if (!(+x >= 0)) bad = true; else t[s] = +x; }); if (bad) return toast("Rates cannot be negative."); S.ureaStd = t; save(); render(); toast("Urea rule saved"); }
+
+/* ---------- document types: what the AI reads, what it updates, where the money goes ---------- */
+var DOC_TYPES = [
+  {k:"rc", label:"Registration certificate (RC)", f:[["regnDate","Date of registration","date"],["validUpto","Registration valid up to","date"],["owner","Owner name","text"],["chassis","Chassis no","text"],["engine","Engine no","text"],["make","Maker","text"],["model","Model","text"],["body","Body type","text"],["fuel","Fuel","text"],["norms","Emission norms","text"],["gvw","Gross vehicle weight (kg)","num"],["unladen","Unladen weight (kg)","num"],["mfgYear","Manufacturing year","num"]], end:"validUpto"},
+  {k:"ins", label:"Insurance policy", f:[["insurer","Insurance company","text"],["policyNo","Policy no","text"],["from","Cover from","date"],["to","Cover to","date"],["premium","Total premium paid (\u20b9)","num"],["idv","IDV (\u20b9)","num"]], cost:"premium", led:"insurance", dt:"from", id:"policyNo", end:"to"},
+  {k:"insq", label:"Insurance quotation (not paid)", f:[["insurer","Insurance company","text"],["quoteNo","Quotation no","text"],["from","Cover from","date"],["to","Cover to","date"],["premium","Quoted premium (\u20b9)","num"]], id:"quoteNo"},
+  {k:"fit", label:"Fitness certificate", f:[["issued","Inspected on","date"],["expiry","Certificate expires on","date"],["nextInspection","Next inspection due","date"],["chassis","Chassis no","text"],["engine","Engine no","text"]], end:"expiry"},
+  {k:"puc", label:"PUC certificate", f:[["certNo","Certificate no","text"],["issued","Date","date"],["validUpto","Valid up to","date"],["norms","Emission norms","text"],["fee","Fee (\u20b9)","num"]], cost:"fee", led:"vtax", dt:"issued", id:"certNo", end:"validUpto"},
+  {k:"np", label:"National permit (Part A / Part B)", f:[["permitNo","Permit no","text"],["from","Valid from","date"],["to","Valid to","date"]], id:"permitNo", end:"to"},
+  {k:"npa", label:"National permit authorisation (Form 47)", f:[["authNo","Authorisation no","text"],["from","Issued on","date"],["to","Valid up to","date"],["fee","Fee paid (\u20b9)","num"]], cost:"fee", led:"vtax", dt:"from", id:"authNo", end:"to"},
+  {k:"sp", label:"State permit", f:[["permitNo","Permit no","text"],["state","State","state"],["from","Valid from","date"],["to","Valid to","date"],["fee","Fee paid (\u20b9)","num"]], cost:"fee", led:"vtax", dt:"from", id:"permitNo", end:"to"},
+  {k:"tax", label:"Road tax (home state)", f:[["receiptNo","Receipt no","text"],["from","Tax from","date"],["to","Tax to","date"],["amount","Amount paid (\u20b9)","num"]], cost:"amount", led:"vtax", dt:"from", id:"receiptNo", end:"to"},
+  {k:"stax", label:"State entry / checkpost tax", f:[["state","State","state"],["receiptNo","Receipt no","text"],["from","Tax valid from","date"],["to","Tax valid to","date"],["amount","Amount paid (\u20b9)","num"],["taxMode","Tax mode (monthly, yearly...)","text"]], cost:"amount", led:"vtax", dt:"from", id:"receiptNo", end:"to"},
+  {k:"fee", label:"Fee receipt (fitness fee, permit renewal, green tax)", f:[["what","For","text"],["receiptNo","Receipt no","text"],["date","Date paid","date"],["amount","Amount paid (\u20b9)","num"]], cost:"amount", led:"vtax", dt:"date", id:"receiptNo"},
+  {k:"emi", label:"EMI / loan payment", f:[["lender","Lender","text"],["date","Date paid","date"],["amount","EMI paid (\u20b9)","num"],["principal","Principal (\u20b9)","num"],["interest","Interest (\u20b9)","num"],["ref","Reference no","text"]], cost:"amount", led:"emi", dt:"date", id:"ref"},
+  {k:"urea", label:"Urea issue from store (ITR)", f:[["itrNo","ITR no","text"],["date","Date issued","date"],["litres","Litres","num"],["rate","Rate per litre (\u20b9)","num"],["amount","Amount (\u20b9)","num"]], cost:"amount", led:"urea", dt:"date", id:"itrNo"},
+  {k:"renew", label:"Other renewal", f:[["what","What was renewed","text"],["receiptNo","Receipt no","text"],["from","Valid from","date"],["to","Valid to","date"],["amount","Amount paid (\u20b9)","num"]], cost:"amount", led:"vtax", dt:"from", id:"receiptNo", end:"to"},
+  {k:"other", label:"Other document", f:[["title","What it is","text"],["date","Date","date"],["note","Note","text"]]}
+];
+function docType(k){ return DOC_TYPES.filter(function(d){ return d.k === k; })[0] || DOC_TYPES[DOC_TYPES.length - 1]; }
+function docMain(d){ var t = docType(d.type), f = d.fields || {}; return [t.id && f[t.id] ? f[t.id] : "", f.state ? stName(stCode(f.state) || f.state) : "", t.end && f[t.end] ? "to " + dayFmt(isoDay(f[t.end])) : ""].filter(Boolean).join(" \u00b7 "); }
+/* what a saved document changes on the vehicle */
+function docApply(v, d){
+  var f = d.fields, later = function(cur, nw){ return nw && (!cur || isoDay(nw) >= isoDay(cur)); };
+  if (d.type === "rc"){ ["chassis", "engine", "fuel", "norms", "body"].forEach(function(k){ if (f[k]) v[k === "body" ? "rcBody" : k] = f[k]; }); if (f.regnDate) v.regnDate = f.regnDate; if (f.validUpto) v.rcValid = f.validUpto; v.rc = v.rc || v.no;
+    if (f.make || f.model) v.make = v.make || [f.make, f.model].filter(Boolean).join(" "); if (f.gvw) v.gross = +f.gvw; if (f.unladen) v.unladen = +f.unladen; if (f.gvw && f.unladen && v.payload == null) v.payload = +f.gvw - +f.unladen; if (f.mfgYear) v.mfgYear = +f.mfgYear;
+    if (f.owner && v.regCo == null) v.regCo = f.owner; }
+  if (d.type === "ins" && later(v.insRenew, f.to)){ v.insCo = f.insurer || v.insCo; v.policy = f.policyNo || v.policy; v.insIssue = f.from || v.insIssue; v.insRenew = f.to; if (+f.premium > 0) v.insYear = +f.premium; }
+  if (d.type === "fit" && later(v.fitRenew, f.expiry)){ v.fitIssue = f.issued || v.fitIssue; v.fitRenew = f.expiry; if (f.nextInspection) v.fitNext = f.nextInspection; }
+  if (d.type === "puc" && later(v.pucRenew, f.validUpto)){ v.pucIssue = f.issued || v.pucIssue; v.pucRenew = f.validUpto; if (f.norms) v.norms = v.norms || f.norms; }
+  if (d.type === "np" && later(v.npRenew, f.to)){ v.npNo = f.permitNo || v.npNo; v.npIssue = f.from || v.npIssue; v.npRenew = f.to; }
+  if (d.type === "npa" && later(v.npaRenew, f.to)){ v.npaNo = f.authNo || v.npaNo; v.npaIssue = f.from || v.npaIssue; v.npaRenew = f.to; }
+  if (d.type === "sp" && later(v.spRenew, f.to)){ v.spIssue = f.from || v.spIssue; v.spRenew = f.to; }
+  if (d.type === "tax" && later(v.taxRenew, f.to)){ v.taxIssue = f.from || v.taxIssue; v.taxRenew = f.to; }
+  if (d.type === "emi"){ if (+f.amount > 0) v.emi = +f.amount; if (+f.principal > 0) v.emiPrin = +f.principal; if (+f.interest > 0) v.emiInt = +f.interest; }
+}
+/* the fleet ledger line for a paid document */
+function docLedger(v, d){
+  S.fleetExp = (S.fleetExp || []).filter(function(x){ return x.vdoc !== d.id; }); var t = docType(d.type);
+  if (d.void || !t.cost || !(+d.fields[t.cost] > 0)) return;
+  S.fleetExp.push({id:"VD" + d.id, t:isoDay(d.fields[t.dt]) || d.at, by:d.by, no:v.no, rid:"", tid:"", type:t.led, amount:Math.round(+d.fields[t.cost] * 100) / 100, note:t.label + (docMain(d) ? ": " + docMain(d) : "") + (d.type === "stax" || d.type === "sp" ? " (" + stName(stCode(d.fields.state)) + ")" : ""), bills:[], vdoc:d.id});
+}
+/* state taxes on the vehicle come from its state tax documents, so history stays the one source */
+function vStax(v){ return (v.docs || []).filter(function(d){ return d.type === "stax" && !d.void; }).map(function(d){ return {code:stCode(d.fields.state), from:isoDay(d.fields.from), to:isoDay(d.fields.to), amount:+d.fields.amount || 0, no:d.fields.receiptNo, id:d.id}; }).filter(function(x){ return x.code && x.to; }); }
+
+/* ---------- photos of documents: kept in the browser's IndexedDB (bigger than local storage) ---------- */
+var IDB = null;
+function idb(){ if (IDB) return IDB; IDB = new Promise(function(ok, no){ try { var q = indexedDB.open("ievo-vdocs", 1); q.onupgradeneeded = function(){ q.result.createObjectStore("img"); }; q.onsuccess = function(){ ok(q.result); }; q.onerror = function(){ no(q.error); }; } catch(e){ no(e); } }); IDB.catch(function(){ IDB = null; }); return IDB; }
+function idbPut(k, v){ return idb().then(function(db){ return new Promise(function(ok, no){ var tx = db.transaction("img", "readwrite"); tx.objectStore("img").put(v, k); tx.oncomplete = function(){ ok(true); }; tx.onerror = function(){ no(tx.error); }; }); }); }
+function idbGet(k){ return idb().then(function(db){ return new Promise(function(ok, no){ var q = db.transaction("img").objectStore("img").get(k); q.onsuccess = function(){ ok(q.result || null); }; q.onerror = function(){ no(q.error); }; }); }); }
+function docView(id){ idbGet("vd_" + id).then(function(d){ if (!d) return toast("The photo is not kept in this browser."); var w = window.open(); if (!w){ toast("Allow pop-ups to view the photo."); return; } w.document.title = "Document"; var im = w.document.createElement("img"); im.src = d; im.style.maxWidth = "100%"; w.document.body.appendChild(im); }).catch(function(){ toast("The photo is not kept in this browser."); }); }
+
+/* ---------- reading a document: Claude (in the artifact) or the server's AI (on Render) ---------- */
+function docPrep(file){
+  var isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+  var img = isPdf ? loadPdfJs().then(function(lib){ return file.arrayBuffer().then(function(b){ return lib.getDocument({data:b}).promise; }); }).then(function(pdf){ return pdf.getPage(1); }).then(function(pg){ var vp0 = pg.getViewport({scale:1}), k = Math.min(2.5, 1800 / Math.max(vp0.width, vp0.height)), vp = pg.getViewport({scale:k}), c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); return pg.render({canvasContext:x, viewport:vp}).promise.then(function(){ return c; }); })
+    : new Promise(function(ok, no){ var u = URL.createObjectURL(file), im = new Image(); im.onload = function(){ var c = document.createElement("canvas"); c.width = im.width; c.height = im.height; c.getContext("2d").drawImage(im, 0, 0); URL.revokeObjectURL(u); ok(c); }; im.onerror = function(){ no(new Error("the browser cannot open this image. Save it as a JPG or PNG")); }; im.src = u; });
+  return img.then(function(c){ var sz = function(max, q){ var k = Math.min(1, max / Math.max(c.width, c.height)), d = document.createElement("canvas"); d.width = Math.max(1, Math.round(c.width * k)); d.height = Math.max(1, Math.round(c.height * k)); var x = d.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, d.width, d.height); x.drawImage(c, 0, 0, d.width, d.height); return d.toDataURL("image/jpeg", q); }; return {ai:sz(1800, 0.85), keep:sz(1200, 0.62)}; });
+}
+function docPrompt(hint){
+  return "This is a photo of an Indian vehicle document for a company truck. The photo may be rotated. " + (hint ? "The uploader says it is: " + docType(hint).label + ". " : "") + "Decide which one of these types it is, and read its fields exactly as printed. Types and their fields:\n" +
+    DOC_TYPES.map(function(t){ return t.k + " (" + t.label + "): " + t.f.map(function(x){ return x[0]; }).join(", "); }).join("\n") +
+    "\nRules: a checkpost tax e-receipt of another state is stax, with the state that issued it. A fitness fee or green tax receipt is fee. A quotation or quote is insq, never ins. An inward receipt of urea / DEF / AdBlue from a store is urea. Dates as YYYY-MM-DD. Amounts as plain numbers in rupees (grand total where there is one). Leave out any field you cannot read; do not guess. Answer only JSON: {\"type\": \"<type>\", \"vehicleNo\": \"<registration number with no spaces, or empty>\", \"fields\": {<field>: <value>}}.";
+}
+function dataBlob(d){ var p = d.split(","), b = atob(p[1]), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], {type:"image/jpeg"}); }
+function docAsk(img, hint){
+  var viaServer = function(){ if (location.protocol !== "http:" && location.protocol !== "https:") return Promise.reject({code:"unavailable"});
+    return fetch("/api/doc", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({image:img, hint:hint || ""})}).then(function(res){ return res.json().catch(function(){ return {}; }).then(function(j){ if (!res.ok) throw {code:j.code || "unavailable"}; return j; }); }); };
+  var inClaude = null; try { inClaude = window.claude && window.claude.use ? window.claude.use("sample") : null; } catch(e){}
+  if (!inClaude) return viaServer();
+  return inClaude.then(function(s){ if (!s) return viaServer(); return (s.limits ? s.limits() : Promise.resolve({images:true})).then(function(l){ if (!l || !l.images) return viaServer(); return s.json(docPrompt(hint), {images:[dataBlob(img)], modelTier:"default"}); }); });
+}
+var MON = {jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12};
+function dNorm(s){
+  s = String(s == null ? "" : s).trim(); var m, p = function(y, mo, d){ y = +y; if (y < 100) y += 2000; var dt = new Date(y, mo - 1, +d); return isNaN(dt) || dt.getDate() !== +d ? "" : y + "-" + ("0" + mo).slice(-2) + "-" + ("0" + d).slice(-2); };
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))) return p(m[1], +m[2], m[3]);
+  if ((m = /^(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{2,4})/.exec(s))) return p(m[3], +m[2], m[1]);
+  if ((m = /^(\d{1,2})[\/\-. ]?([A-Za-z]{3})[A-Za-z]*[\/\-., ]*(\d{2,4})/.exec(s)) && MON[m[2].toLowerCase()]) return p(m[3], MON[m[2].toLowerCase()], m[1]);
+  return "";
+}
+function docClean(o, hint){
+  o = o || {}; var t = DOC_TYPES.some(function(x){ return x.k === o.type; }) ? o.type : hint || "other", T = docType(t), src = o.fields || {}, f = {};
+  T.f.forEach(function(x){ var v = src[x[0]]; if (v == null || v === "") return; if (x[2] === "date"){ v = dNorm(v); if (v) f[x[0]] = v; } else if (x[2] === "num"){ v = Number(String(v).replace(/[,\s\u20b9]|rs\.?/gi, "")); if (isFinite(v) && v >= 0) f[x[0]] = v; } else if (x[2] === "state"){ var c = stCode(v); f[x[0]] = c ? stName(c) : String(v).slice(0, 60); } else f[x[0]] = String(v).slice(0, 80); });
+  return {type:t, vehicleNo:plateKey(o.vehicleNo || "").replace(/[^A-Z0-9]/g, "").slice(0, 12), fields:f};
+}
+
+/* ---------- the review queue ---------- */
+var DOCQ = [], DQSEQ = 0, DQBUSY = false;
+function docQueue(files, vid, hint){
+  if (!canDo("logistics")) return; var fl = Array.prototype.slice.call(files || []); if (!fl.length) return;
+  fl.forEach(function(file){ DOCQ.push({q:"Q" + (++DQSEQ), file:file, name:file.name, vid:vid || "", hint:hint || "", st:"wait", type:hint || "other", fields:{}, vehicleNo:""}); });
+  render(); docPump();
+}
+function docPump(){
+  if (DQBUSY) return; var it = DOCQ.filter(function(x){ return x.st === "wait"; })[0]; if (!it) return; DQBUSY = true; it.st = "reading"; render();
+  docPrep(it.file).then(function(p){ it.keep = p.keep; return docAsk(p.ai, it.hint).then(function(o){ var c = docClean(o, it.hint); it.type = c.type; it.fields = c.fields; it.vehicleNo = c.vehicleNo; it.src = "ai"; it.st = "review"; }, function(e){ it.src = "manual"; it.st = "review"; it.msg = e && e.code === "rate_limited" ? "Too many reads just now: fill the fields, or remove and upload again in a minute." : "The AI could not read it here: choose the type and type the fields."; }); })
+    .catch(function(e){ it.st = "review"; it.src = "manual"; it.msg = "Could not open the file: " + (e && e.message || "error") + "."; })
+    .then(function(){ if (!it.vid && it.vehicleNo){ var v = vehicleOf(it.vehicleNo); if (v) it.vid = v.id; } delete it.file; DQBUSY = false; render(); docPump(); });
+}
+function dqOf(q){ return DOCQ.filter(function(x){ return x.q === q; })[0]; }
+function dqGrab(it){ var T = docType(it.type), f = {}; T.f.forEach(function(x){ var e = $("dq_" + it.q + "_" + x[0]); if (!e) return; var v = e.value.trim(); if (v !== "") f[x[0]] = x[2] === "num" ? +v : v; }); return f; }
+function dqType(q){ var it = dqOf(q); if (!it) return; var old = dqGrab(it); it.type = gv("dq_" + q + "_type"); Object.assign(it.fields, old); render(); }
+function dqVeh(q){ var it = dqOf(q); if (!it) return; Object.assign(it.fields, dqGrab(it)); it.vid = gv("dq_" + q + "_v"); render(); }
+function dqDrop(q){ DOCQ = DOCQ.filter(function(x){ return x.q !== q; }); render(); }
+function dqCard(it){
+  if (it.st !== "review") return '<div class="tblock"><strong>' + esc(it.name) + '</strong> ' + chip(it.st === "reading" ? "Reading..." : "Waiting", "blue") + '</div>';
+  var T = docType(it.type), V = (S.vehicles || []).filter(function(v){ return v.active; });
+  var h = '<div class="tblock" id="dq_' + it.q + '"><div class="row2" style="align-items:flex-start"><div>' + (it.keep ? '<img src="' + it.keep + '" alt="Document photo" style="max-width:100%;max-height:260px;border:1px solid var(--line);border-radius:6px">' : '<p class="mut">' + esc(it.name) + '</p>') + '</div><div>' +
+    (it.src === "ai" ? chip("Read by AI: check every field against the photo", "warn") : chip("Fill in by hand", "grey")) + (it.msg ? '<p class="note">' + esc(it.msg) + '</p>' : "") +
+    '<label for="dq_' + it.q + '_type">Document type *</label><select id="dq_' + it.q + '_type" onchange="dqType(\'' + it.q + '\')">' + DOC_TYPES.map(function(d){ return '<option value="' + d.k + '"' + (d.k === it.type ? " selected" : "") + '>' + esc(d.label) + '</option>'; }).join("") + '</select>' +
+    '<label for="dq_' + it.q + '_v">Vehicle *' + (it.vehicleNo ? ' <small>(on the document: ' + esc(it.vehicleNo) + ')</small>' : "") + '</label><select id="dq_' + it.q + '_v" onchange="dqVeh(\'' + it.q + '\')"><option value="">Select...</option>' + V.map(function(v){ return '<option value="' + v.id + '"' + (v.id === it.vid ? " selected" : "") + '>' + esc(v.no) + '</option>'; }).join("") + (it.type === "rc" && it.vehicleNo && !vehicleOf(it.vehicleNo) ? '<option value="new"' + (it.vid === "new" ? " selected" : "") + '>Add ' + esc(it.vehicleNo) + ' as a new vehicle</option>' : "") + '</select>' +
+    (it.vid === "new" ? '<label for="dq_' + it.q + '_sz">Size of the new vehicle *</label><select id="dq_' + it.q + '_sz"><option value="">Select...</option>' + SHEET_SIZES.map(function(s){ return '<option>' + s + '</option>'; }).join("") + '</select>' : "") +
+    T.f.map(function(x){ var v = it.fields[x[0]]; return x[2] === "state" ? '<label for="dq_' + it.q + '_' + x[0] + '">' + x[1] + ' *</label><select id="dq_' + it.q + '_' + x[0] + '"><option value="">Select...</option>' + STATES.map(function(s){ return '<option value="' + esc(s[1]) + '"' + (stCode(v) === s[0] ? " selected" : "") + '>' + esc(s[1]) + '</option>'; }).join("") + '</select>'
+      : '<label for="dq_' + it.q + '_' + x[0] + '">' + x[1] + '</label><input id="dq_' + it.q + '_' + x[0] + '"' + (x[2] === "date" ? ' type="date"' : x[2] === "num" ? ' type="number" min="0" step="0.01"' : "") + ' value="' + esc(v == null ? "" : v) + '">'; }).join("") +
+    (T.cost ? '<p class="note">' + esc(T.f.filter(function(x){ return x[0] === T.cost; })[0][1]) + ' goes to the vehicle&rsquo;s fleet ledger as ' + esc(expType(T.led).label) + '.</p>' : '<p class="note">Kept as a record; nothing goes to the fleet ledger.</p>') +
+    '<div class="err" id="dq_' + it.q + '_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="dqSave(\'' + it.q + '\')">Save Document</button><button class="btn" onclick="dqDrop(\'' + it.q + '\')">Remove</button></div></div></div></div>';
+  return h;
+}
+function dqCheck(it, v, f){
+  var T = docType(it.type), need = {ins:["to"], stax:["state", "to"], sp:["to"], tax:["to"], np:["to"], npa:["to"], fit:["expiry"], puc:["validUpto"], urea:["amount"], emi:["amount"], fee:["amount"], renew:["what"], other:["title"], insq:["premium"]}[it.type] || [];
+  for (var i = 0; i < need.length; i++){ if (f[need[i]] == null || f[need[i]] === "") return "Fill " + T.f.filter(function(x){ return x[0] === need[i]; })[0][1].toLowerCase() + "."; }
+  var dates = T.f.filter(function(x){ return x[2] === "date" && f[x[0]]; }); for (var j = 0; j < dates.length; j++){ if (!isoDay(f[dates[j][0]])) return dates[j][1] + " is not a date."; }
+  var st = f.from || f.issued, en = f.to || f.validUpto || f.expiry; if (st && en && isoDay(en) < isoDay(st)) return "The end date is before the start date.";
+  if (T.dt && f[T.dt] && isoDay(f[T.dt]) > now() + 24 * H) return "The date paid cannot be in the future.";
+  if (it.vehicleNo && v && plateKey(v.no).replace(/[^A-Z0-9]/g, "") !== it.vehicleNo) return "The document is for " + it.vehicleNo + ", not " + v.no + ". Choose the right vehicle.";
+  if (T.id && f[T.id] && v && (v.docs || []).some(function(d){ return !d.void && d.type === it.type && String(d.fields[T.id]).toUpperCase() === String(f[T.id]).toUpperCase(); })) return "This " + T.label.toLowerCase() + " (" + f[T.id] + ") is already saved for " + v.no + ".";
+  return "";
+}
+function dqSave(q){
+  var it = dqOf(q); if (!it || !canDo("logistics")) return; var e = function(m){ $("dq_" + q + "_err").textContent = m; }, f = dqGrab(it), vid = gv("dq_" + q + "_v"), v;
+  if (!vid) return e("Choose the vehicle.");
+  if (vid === "new"){ var sz = gv("dq_" + q + "_sz"); if (!sz) return e("Choose the size of the new vehicle."); if (vehicleOf(it.vehicleNo)) return e(it.vehicleNo + " is already a vehicle."); var pk = it.vehicleNo; v = {id:"FV" + now().toString(36), no:pk.replace(/^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{4})$/, function(a, s, d, l, n){ return s + d + (l ? " " + l : "") + " " + n; }), size:sz, body:"Closed body", active:true, docs:[]}; }
+  else v = (S.vehicles || []).filter(function(x){ return x.id === vid; })[0];
+  if (!v) return e("Choose the vehicle."); var m = dqCheck(it, v, f); if (m) return e(m);
+  if (vid === "new") S.vehicles.push(v);
+  S.vdSeq = (S.vdSeq || 0) + 1; var d = {id:"D" + S.vdSeq, type:it.type, fields:f, at:now(), by:me().name, src:it.src || "manual", photo:false};
+  v.docs = (v.docs || []).concat([d]); docApply(v, d); docLedger(v, d);
+  var fin = function(kept){ d.photo = !!kept; save(); DOCQ = DOCQ.filter(function(x){ return x.q !== q; }); render(); toast(docType(d.type).label + " saved for " + v.no + (kept || !it.keep ? "" : " (photo not kept: browser storage unavailable)")); };
+  if (it.keep) idbPut("vd_" + d.id, it.keep).then(function(){ fin(true); }, function(){ fin(false); }); else fin(false);
+}
+function dqSaveAll(vid){ DOCQ.filter(function(x){ return x.st === "review" && (!vid || x.vid === vid); }).forEach(function(x){ dqSave(x.q); }); }
+function docVoid(vid, id){
+  var v = (S.vehicles || []).filter(function(x){ return x.id === vid; })[0], d = v && (v.docs || []).filter(function(x){ return x.id === id; })[0]; if (!d || d.void || !canDo("logistics")) return;
+  var why = gv("dv_why_" + id); if (!why) return toast("Write why it is wrong.");
+  if (!ask("Mark this " + docType(d.type).label.toLowerCase() + " as wrong? It stays in the history, and its amount leaves the fleet ledger.", docVoid, arguments, {irr:true})) return;
+  d.void = {at:now(), by:me().name, why:why}; docLedger(v, d);
+  (v.docs || []).filter(function(x){ return !x.void && x.type === d.type; }).sort(function(a, b){ return a.at - b.at; }).forEach(function(x){ docApply(v, x); });
+  save(); render(); toast("Marked as wrong");
+}
+function docUploadBox(vid){
+  return '<div class="row2"><div><label for="du_t_' + (vid || "all") + '">Document type</label><select id="du_t_' + (vid || "all") + '"><option value="">Let the AI decide</option>' + DOC_TYPES.map(function(d){ return '<option value="' + d.k + '">' + esc(d.label) + '</option>'; }).join("") + '</select></div><div><label class="upl" style="margin-top:22px">Take photos or choose files (one document per photo)<input type="file" multiple accept="image/*,.pdf" onchange="docQueue(this.files,\'' + (vid || "") + '\',gv(\'du_t_' + (vid || "all") + '\'));this.value=\'\'"></label></div></div>';
+}
+function docsBulkCard(){
+  var Q = DOCQ.filter(function(x){ return true; }), rv = Q.filter(function(x){ return x.st === "review"; }).length;
+  return '<div class="card"><h3>Upload Vehicle Documents</h3><p class="note">Photograph the papers of any vehicles in one go: RC, insurance, fitness, PUC, permits, state taxes, fee receipts, EMI and urea ITRs. The AI reads each one and matches it to its vehicle; check the fields, then save. Paid amounts go to the fleet ledger. An RC of a truck not in the list can add it.</p>' + docUploadBox("") + (Q.length ? '<h4 class="sec">To check (' + Q.length + ')</h4>' + Q.map(dqCard).join("") + (rv > 1 ? '<div class="btns" style="justify-content:flex-start"><button class="btn ok" onclick="dqSaveAll(\'\')">Save All Checked</button></div>' : "") : "") + '</div>';
+}
+function vDocsCard(v){
+  var Q = DOCQ.filter(function(x){ return x.vid === v.id; }), D = (v.docs || []).slice().sort(function(a, b){ return b.at - a.at; }), sx = vStax(v).sort(function(a, b){ return b.to - a.to; });
+  var h = '<div class="card" id="vdocs"><h3>Documents</h3><p class="note">Add a new document: choose its type (or let the AI decide), take the photo, check what the AI read, and save. Every document stays in the history.</p>' + docUploadBox(v.id) + Q.map(dqCard).join("");
+  var fromDocs = [["Chassis", v.chassis], ["Engine", v.engine], ["Fuel", v.fuel], ["Emission norms", v.norms], ["RC valid up to", v.rcValid ? dayFmt(isoDay(v.rcValid)) : ""], ["Unladen weight", v.unladen ? v.unladen + " kg" : ""], ["Manufacturing year", v.mfgYear], ["NP authorisation", v.npaRenew ? (v.npaNo || "") + " to " + dayFmt(isoDay(v.npaRenew)) : ""], ["Next fitness inspection", v.fitNext ? dayFmt(isoDay(v.fitNext)) : ""]].filter(function(x){ return x[1]; });
+  if (fromDocs.length) h += '<h4 class="sec">From the documents</h4><p style="margin:0">' + fromDocs.map(function(x){ return '<span class="mut">' + x[0] + ':</span> ' + esc(x[1]); }).join(" &middot; ") + '</p>';
+  h += '<h4 class="sec">State taxes</h4>' + (homeState(v.no) ? '<p class="note" style="margin:0 0 4px">Home state ' + esc(stName(homeState(v.no))) + ' needs no entry tax.' + (v.npaRenew && isoDay(v.npaRenew) >= dayStart(now()) ? ' The national permit authorisation (to ' + dayFmt(isoDay(v.npaRenew)) + ') covers every state.' : "") + '</p>' : "") +
+    (sx.length ? '<div class="wrap"><table><thead><tr><th>State</th><th>Valid</th><th class="n">Paid</th><th>Receipt</th><th>Now</th></tr></thead><tbody>' + sx.map(function(x){ var d = Math.floor((x.to - dayStart(now())) / (24 * H)); return '<tr><td>' + esc(stName(x.code)) + '</td><td>' + (x.from ? dayFmt(x.from) : "-") + ' to ' + dayFmt(x.to) + '</td><td class="n">' + inr(x.amount) + '</td><td>' + esc(x.no || "-") + '</td><td>' + (d < 0 ? chip("Expired", "bad") : d <= 7 ? chip("Ends in " + d + " day" + (d === 1 ? "" : "s"), "warn") : chip("Valid", "ok")) + '</td></tr>'; }).join("") + '</tbody></table></div>' : '<p class="mut" style="margin:0">No state tax uploaded yet.</p>');
+  h += '<h4 class="sec">History (' + D.length + ')</h4>' + (D.length ? '<div class="wrap"><table><thead><tr><th>Uploaded</th><th>Type</th><th>Details</th><th class="n">Amount</th><th>By</th><th></th></tr></thead><tbody>' + D.map(function(d){ var T = docType(d.type), amt = T.cost ? +d.fields[T.cost] : 0; return '<tr' + (d.void ? ' class="off"' : "") + '><td>' + fmt(d.at) + '</td><td>' + esc(T.label) + (d.src === "ai" ? ' <span class="mut">(AI)</span>' : "") + '</td><td>' + esc(docMain(d) || "-") + (d.void ? '<br>' + chip("Marked wrong: " + d.void.why, "grey") : "") + '</td><td class="n">' + (amt ? inr(amt) : "-") + '</td><td>' + esc(d.by) + '</td><td>' + (d.photo ? '<button class="btn sm" onclick="docView(\'' + d.id + '\')">Photo</button> ' : "") + (d.void ? "" : '<details class="ask" style="display:inline-block"><summary>Wrong?</summary><input id="dv_why_' + d.id + '" placeholder="Why"><button class="btn sm bad" onclick="docVoid(\'' + v.id + '\',\'' + d.id + '\')">Mark Wrong</button></details>') + '</td></tr>'; }).join("") + '</tbody></table></div>' : '<p class="mut" style="margin:0">No documents yet.</p>');
+  return h + '</div>';
+}
+
+/* ---------- state tax check for a trip ---------- */
+function tripWindow(start, km){ var s = start || now(), days = km > 0 ? Math.ceil(2 * km / IEVO_DAY[0]) + 1 : 7; return {from:s, to:s + days * 24 * H, days:days}; }
+function stateCheck(no, codes, W){
+  var v = vehicleOf(no), out = []; if (!v) return out; var home = homeState(v.no), np = v.npaRenew && isoDay(v.npaRenew) >= dayStart(W.to);
+  codes.forEach(function(c){ if (!c || c === home) return; if (np) return;
+    var rec = vStax(v).filter(function(x){ return x.code === c; }).sort(function(a, b){ return b.to - a.to; }), ok = rec.filter(function(x){ return (!x.from || x.from <= dayStart(W.from) + 24 * H) && x.to >= dayStart(W.to); })[0];
+    if (ok) return; var last = rec[0];
+    out.push({code:c, txt:stName(c) + ": " + (!last ? "no state tax paid" : last.to < dayStart(now()) ? "tax expired " + dayFmt(last.to) : "tax ends " + dayFmt(last.to) + ", before the trip may end (" + dayFmt(W.to) + ")")});
+  });
+  if (v.npaRenew && !np && isoDay(v.npaRenew) >= dayStart(now()) && codes.some(function(c){ return c && c !== home; })) out.push({code:"", txt:"National permit authorisation ends " + dayFmt(isoDay(v.npaRenew)) + ", before the trip may end"});
+  return out;
+}
+function stHtml(list){ return list.length ? '<div class="banner bad" style="margin:6px 0 0"><strong>State tax not in order:</strong> ' + list.map(function(x){ return esc(x.txt); }).join("; ") + '. You can still book; pay the tax before the truck enters.</div>' : ""; }
+/* booking form: route states */
+function stBox(r){
+  var dest = stInText(r.location); return '<div id="a_stw"><label>States on the route <small>(for the state tax check of I.EVO trucks)</small></label><input type="hidden" id="a_states" value="' + (dest ? dest : "") + '"><div id="a_stchips" style="margin:4px 0">' + stChips(dest ? [dest] : []) + '</div><div class="row2"><div><select id="a_stadd" onchange="stAdd(this.value);this.value=\'\'"><option value="">Add a state...</option>' + STATES.map(function(s){ return '<option value="' + s[0] + '">' + esc(s[1]) + '</option>'; }).join("") + '</select></div><div><button type="button" class="btn sm" onclick="stAi(\'' + r.id + '\')">Find route states with AI</button> <span class="mut" id="a_stmsg"></span></div></div><div id="a_stchk"></div></div>';
+}
+function stChips(l){ return l.length ? l.map(function(c){ return '<span class="chip blue" style="margin:0 4px 4px 0">' + esc(stName(c)) + ' <button type="button" class="xbtn" onclick="stDel(\'' + c + '\')" aria-label="Remove ' + esc(stName(c)) + '">&times;</button></span>'; }).join("") : '<span class="mut">None chosen</span>'; }
+function stList(){ return (gv("a_states") || "").split(",").filter(Boolean); }
+function stSet(l){ var e = $("a_states"); if (!e) return; e.value = l.filter(function(c, i){ return c && l.indexOf(c) === i; }).join(","); stDraw(); }
+function stAdd(c){ if (c) stSet(stList().concat([c])); }
+function stDel(c){ stSet(stList().filter(function(x){ return x !== c; })); }
+function stDraw(){
+  var ch = $("a_stchips"); if (!ch) return; var l = stList();
+  ch.innerHTML = stChips(l);
+  var k = $("a_stchk"); if (!k) return; var no = gv("a_no"), own = gv("a_own");
+  if (own !== "ievo" || !no){ k.innerHTML = own === "vendor" ? '<p class="mut" style="margin:4px 0 0">A vendor truck&rsquo;s state taxes are the vendor&rsquo;s.</p>' : ""; return; }
+  if (!vehicleOf(no)){ k.innerHTML = '<p class="mut" style="margin:4px 0 0">' + esc(no) + ' is not on the Vehicles page, so its state taxes are not known.</p>'; return; }
+  var eta = gv("a_eta"), W = tripWindow(eta ? new Date(eta).getTime() : now(), +gv("a_km") || 0), bad = stateCheck(no, l, W);
+  k.innerHTML = bad.length ? stHtml(bad) : l.length ? '<p style="margin:4px 0 0">' + chip("State taxes in order for the trip (to " + dayFmt(W.to) + ")", "ok") + '</p>' : "";
+}
+function stAsk(from, to){
+  var prompt = "List the Indian states and union territories that a goods truck passes through on the usual road route from " + from + " to " + to + ", India, in order, including the starting and the destination state. Answer only JSON: {\"states\": [\"State name\", ...]}.";
+  var viaServer = function(){ if (location.protocol !== "http:" && location.protocol !== "https:") return Promise.reject({code:"unavailable"}); return fetch("/api/states", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({from:from, to:to})}).then(function(res){ return res.json().catch(function(){ return {}; }).then(function(j){ if (!res.ok) throw {code:j.code || "unavailable"}; return j; }); }); };
+  var inClaude = null; try { inClaude = window.claude && window.claude.use ? window.claude.use("sample") : null; } catch(e){}
+  if (!inClaude) return viaServer(); return inClaude.then(function(s){ if (!s) return viaServer(); return s.json(prompt, {modelTier:"default"}); });
+}
+function stAi(rid){
+  var r = get(rid), m = $("a_stmsg"); if (!r) return; m.textContent = "Asking...";
+  stAsk(SITE_ADDR[loadSite(r)] || "Udaipur, Rajasthan", r.location).then(function(o){ var l = ((o && o.states) || []).map(stCode).filter(Boolean); if (!l.length) throw {code:"empty"}; stSet(stList().concat(l)); m.textContent = "Suggested " + l.length + " state(s). Check them."; })
+    .catch(function(e){ m.textContent = e && e.code === "rate_limited" ? "Too many requests: add the states by hand." : "The AI is not available here: add the states by hand."; });
+}
+/* on the truck sheet and in Logistics alerts */
+function tripStates(r, t){ var T = hostOf(r, t).t; return T.states || []; }
+function tripStateIssues(r, t){ var T = hostOf(r, t).t; if (T.owner !== "ievo" || !(T.states || []).length) return []; var km = T.totalKm || T.km || 0; return stateCheck(T.no, T.states, tripWindow(T.dispatchedAt || T.eta || now(), km)); }
+function stateTripBox(r, t, h){ var T = h.t; if (T.owner !== "ievo" || !(T.states || []).length) return ""; var b = tripStateIssues(r, t);
+  return '<div class="kmrate"><h4 class="sec" style="margin-top:0">Route States</h4><p style="margin:0">' + T.states.map(function(c){ return esc(stName(c)); }).join(" &rarr; ") + '</p>' + (b.length ? stHtml(b) : '<p style="margin:4px 0 0">' + chip("State taxes in order", "ok") + '</p>') + '</div>'; }
+function staxAlerts(){ var out = []; S.reqs.forEach(function(r){ if (r.type !== "domestic") return; trucksOf(r).forEach(function(t){ if (t.link || t.owner !== "ievo" || (t.status !== "booked" && t.status !== "dispatched")) return; var b = tripStateIssues(r, t); if (b.length) out.push({kind:"stax", r:r, t:t, text:"Truck " + t.no + " (DO " + (r.doNo || r.id) + "): " + b.map(function(x){ return x.txt; }).join("; ") + "."}); }); }); return out; }
+
 function stdCost(T){
   var v = vehicleOf(T.no); if (!v || T.owner !== "ievo") return null;
   var c = vCalc(v), out = T.totalKm || T.km || 0, rk = T.ret && T.ret.km != null ? T.ret.km : out, km = out + rk, back = T.ret && T.ret.backAt, est = !(back && T.dispatchedAt && T.ret.km != null);
@@ -6406,10 +6665,10 @@ function stdCost(T){
   var P = [
     part("EMI interest (" + days + " day" + (days === 1 ? "" : "s") + ")", c.intDay != null ? c.intDay * days : (v.emiInt === 0 || v.emi === 0 ? 0 : null), "EMI interest"),
     part("Tyres (" + km + " km)", c.tyreKm != null ? c.tyreKm * km : null, "tyres"),
-    part("Urea (" + km + " km)", v.urea != null ? v.urea * km : null, "urea"),
+    part("Urea (" + km + " km)", ureaKm(v) != null ? ureaKm(v) * km : null, "urea"),
     part("Insurance and papers (" + days + " day" + (days === 1 ? "" : "s") + ")", c.insDay != null ? c.insDay * days : null, "yearly insurance"),
     part("Fuel (" + km + " km / mileage x price)", c.fuelKm != null ? c.fuelKm * km : null, "mileage and fuel price"),
-    part("RTO / police (" + km + " km)", v.rtoKm != null ? v.rtoKm * km : null, "RTO per km"),
+    part("Sundry (" + km + " km)", v.rtoKm != null ? v.rtoKm * km : null, "sundry per km"),
     part("Driver salary (" + Math.round(hours) + " h)", sal, drv.length ? "driver salary" : "a driver")
   ];
   return {parts:P, total:Math.round(P.reduce(function(s, x){ return s + (x.amount || 0); }, 0) * 100) / 100, km:km, days:days, est:est, missing:miss};
