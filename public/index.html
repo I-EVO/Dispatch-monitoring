@@ -6301,7 +6301,22 @@ function cellId(v){ if (v == null || v === "" || v === 0) return ""; return type
 function sheetRows(X, ws, hr){ var A = X.utils.sheet_to_json(ws, {header:1, raw:true, defval:null}), H0 = (A[hr] || []).map(hNorm), out = [];
   for (var i = hr + 1; i < A.length; i++){ var row = A[i] || [], o = {}, any = false; H0.forEach(function(k, j){ if (!k) return; if (o[k] === undefined) o[k] = row[j]; else o[k + "_" + j] = row[j]; if (row[j] != null && row[j] !== "") any = true; }); if (any) out.push(o); }
   return out; }
-function pick(o, keys){ for (var i = 0; i < keys.length; i++){ var v = o[hNorm(keys[i])]; if (v != null && v !== "") return v; } return null; }
+/* Finds a column. Some call sites give the whole heading ("Driver Name"), some only the start of one
+   ("Type of" for the sheet's "Type of Vehicle"), so each name is tried as a whole heading first and
+   only then as the start of one. Whole-heading first is what keeps "EMI" on the EMI column instead of
+   "EMI Interest Amt.". A start that fits two headings is not used at all: an empty field is a gap
+   somebody can see on the page, while the wrong column quietly becomes part of the running cost. */
+function pick(o, keys){
+  var i, j, v, pre, hit, ks = Object.keys(o);
+  for (i = 0; i < keys.length; i++){ v = o[hNorm(keys[i])]; if (v != null && v !== "") return v; }
+  for (i = 0; i < keys.length; i++){
+    pre = hNorm(keys[i]); if (!pre) continue;
+    hit = null;
+    for (j = 0; j < ks.length; j++){ if (ks[j].indexOf(pre) !== 0) continue; if (hit){ hit = null; break; } hit = ks[j]; }
+    if (hit && o[hit] != null && o[hit] !== "") return o[hit];
+  }
+  return null;
+}
 function sizeFromSheet(s){ s = String(s || "").trim(); if (!s) return ""; if (/pick/i.test(s)) return "Pickup"; if (/trail/i.test(s)) return "40 Feet Trailer"; var f = sizeFeet(s); return f ? f + " Feet" : s; }
 function cargoImport(inp){
   var f = inp.files && inp.files[0], msg = $("imp_msg"); if (!f || !canDo("logistics")) return; inp.value = "";
