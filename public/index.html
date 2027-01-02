@@ -798,6 +798,10 @@ function qtyElsewhere(pc, code, exclId, beforeT, priorMap){
     if (beforeT != null && !(r.created < beforeT)) return;
     r.doLines.forEach(function(l){ if (l.code === code) n += +l.qty || 0; });
   });
+  (S.nodo || []).forEach(function(nd){
+    if (nd.project !== pc || nd.doLink) return;
+    nd.lines.forEach(function(l){ if (l.code === code) n += +l.qty || 0; });
+  });
   return n;
 }
 function protoGroups(lines){
@@ -1101,8 +1105,8 @@ function mail(r, groups, subject, body, kind){
 function summary(r){
   var pn = projName(r.project);
   return r.type === "domestic"
-    ? "Project " + r.project + (pn ? " (" + pn + ")" : "") + ", DO " + (r.doNo || "-") + (r.lot ? ", lot " + r.lot : "") + ", to " + r.location + ", " + (r.doLines || []).length + " proto split codes / " + units(r.doLines) + " units, freight: " + SCOPE[r.freight] + ", unloading: " + SCOPE[r.unloading] + (r.trucksNeeded ? ", " + r.trucksNeeded + " x " + r.vehicleSize : "") + (r.weight ? ", approx " + r.weight + " kg" : "")
-    : "Project " + r.project + (pn ? " (" + pn + ")" : "") + ", DO " + (r.doNo || "-") + (r.lot ? ", lot " + r.lot : "") + ", to " + (r.destination || "port not set yet") + ", " + (r.doLines || []).length + " proto codes / " + units(r.doLines) + " units, container " + r.containerSize + " ft" + (r.contNeeded ? " x " + r.contNeeded : "") + ", dispatch " + fmt(r.dispatchDate);
+    ? "Project " + r.project + (pn ? " (" + pn + ")" : "") + ", DO " + (r.doNo || "-") + (r.lot ? ", lot " + r.lot : "") + ", to " + r.location + ", " + (r.doLines || []).length + " proto split codes / " + units(r.doLines) + " units, freight: " + SCOPE[r.freight] + ", unloading: " + SCOPE[r.unloading] + (r.trucksNeeded ? ", " + r.trucksNeeded + " x " + r.vehicleSize : "") + (r.weight ? ", approx " + r.weight + " kg" : "") + (r.bdPmc ? ", BD/PMC: " + r.bdPmc + (r.bdPhone ? " (" + r.bdPhone + ")" : "") : "")
+    : "Project " + r.project + (pn ? " (" + pn + ")" : "") + ", DO " + (r.doNo || "-") + (r.lot ? ", lot " + r.lot : "") + ", to " + (r.destination || "port not set yet") + ", " + (r.doLines || []).length + " proto codes / " + units(r.doLines) + " units, container " + r.containerSize + " ft" + (r.contNeeded ? " x " + r.contNeeded : "") + ", dispatch " + fmt(r.dispatchDate) + (r.bdPmc ? ", BD/PMC: " + r.bdPmc + (r.bdPhone ? " (" + r.bdPhone + ")" : "") : "");
 }
 function addLog(r, text, by){ r.log.push({t:now(), by:by || me().name, text:text}); }
 function addTrack(r, status, note, by, t){ r.track.push({t:now(), by:by || me().name, status:status, note:note || "", tid:t ? t.tid : "", truckNo:t ? t.no : "", location:t ? (t.location || "") : ""}); }
@@ -1925,12 +1929,12 @@ function renderShell(){
   items.push(["#/projects", overviewRole() ? "Projects Overview" : "Projects", "/project"]);
   if (canDo("pmc")) items.push(["#/pickups", "Pickups", "/pickups"]);
   if (canDo("logistics")){ var nsr = openSiteReqs().length; items.push(["#/tracking", "Truck Tracking", "/tracking"], ["#/returns", "Return Journey" + (rjTrucks().some(function(x){ return x.st !== "back"; }) ? ' <span class="nbadge">' + rjTrucks().filter(function(x){ return x.st !== "back"; }).length + '</span>' : ""), "/returns"], ["#/expenses", "Expenses" + (nsr ? ' <span class="nbadge">' + nsr + '</span>' : ""), "/expenses"]); }
-  if (canDo("logistics")) items.push(["#/vehicles", "Vehicles", "/vehicles"], ["#/drivers", "Drivers", "/drivers"], ["#/local", "Local Movement", "/local"], ["#/vpay", "Vendor Payments", "/vpay"]);
+  if (canDo("logistics")) items.push(["#/vehicles", "Vehicles", "/vehicles"], ["#/drivers", "Drivers", "/drivers"], ["#/local", "Local Movement", "/local"], ["#/nodo", "Sent without DO", "/nodo"], ["#/vpay", "Vendor Payments", "/vpay"]);
   if (tbSees()){ var nb2 = (S.rfqs || []).filter(function(q){ return q.status === "closed"; }).length; items.push(["#/bids", "Truck Bids" + (nb2 && canDo("logistics") ? ' <span class="nbadge">' + nb2 + '</span>' : ""), "/bids"]); }
   if (isAdmin()) items.push(["#/quality", "Quality", "/quality"], ["#/finance", "Finance", "/finance"]);
   items.push(["#/emails", "Email log", "/emails"], ["#/team", isAdmin() ? "Team & Access (Admin)" : "Team & Access", "/team"]);
   if (items.length > 8) {
-    var GM = {"/fleet":"Fleet","/vehicles":"Fleet","/drivers":"Fleet","/tracking":"Operations","/returns":"Operations","/local":"Operations","/expenses":"Payments","/vpay":"Payments","/bids":"Payments","/gate":"Admin","/past":"Admin","/mailset":"Admin","/quality":"Admin","/finance":"Admin","/cexp":"Admin"};
+    var GM = {"/fleet":"Fleet","/vehicles":"Fleet","/drivers":"Fleet","/tracking":"Operations","/returns":"Operations","/local":"Operations","/nodo":"Operations","/expenses":"Payments","/vpay":"Payments","/bids":"Payments","/gate":"Admin","/past":"Admin","/mailset":"Admin","/quality":"Admin","/finance":"Admin","/cexp":"Admin"};
     var groups = {}, out = [];
     items.forEach(function(i){ var g = GM[i[2]]; if (!g){ out.push(i); return; } if (!groups[g]){ groups[g] = {label:g, items:[]}; out.push(groups[g]); } groups[g].items.push(i); });
     items = out.map(function(i){ return (i.label && i.items.length === 1) ? i.items[0] : i; });
@@ -2122,6 +2126,7 @@ function setDO(res, file){
   draft.file = {name:file.name, size:file.size, at:now(), by:me().name};
   var st = $("do_status"), hd = draft.hdr;
   if (hd.doNo && $("f_do")) $("f_do").value = hd.doNo;
+  if (hd.pmc && $("f_bdname") && !$("f_bdname").value) $("f_bdname").value = hd.pmc;
   if (hd.address && $("f_location")) $("f_location").value = hd.address + (hd.pin ? ", PIN " + hd.pin : "");
   if (hd.project && $("f_project") && !$("f_project").disabled && projectOf(hd.project) && !$("f_project").value){ $("f_project").value = hd.project; draft.pc = hd.project; $("f_lot").innerHTML = lotOptions(hd.project); }
   if ($("f_location") && !$("f_location").value.trim() && draft.pc) $("f_location").value = lastLocation(draft.pc);
@@ -2216,10 +2221,12 @@ function formView(type, r, presetPc){
       '<div class="row2"><div><label for="f_location">Project location *</label><input id="f_location" value="' + (r ? v("location") : esc(lastLocation(pc))) + '" placeholder="e.g. Gurugram site"></div><div><label for="f_do">DO number *</label><input id="f_do" value="' + v("doNo") + '" placeholder="Read from the DO, or type it"></div></div>' +
       '<div class="row2"><div><label>Freight scope *</label><div class="radios">' + scopeRadios("f_freight", r && r.freight) + '</div></div><div><label>Unloading scope *</label><div class="radios">' + scopeRadios("f_unload", r && r.unloading) + '</div></div></div>' +
       '<div class="row2"><div><label>Return journey scope *</label><div class="radios">' + scopeRadios("f_ret", r ? r.retScope || "ievo" : "ievo") + '</div><p class="note" style="margin:4px 0 0">Client-scope freight usually covers one way only, so the return is I.EVO scope unless the client pays both ways. Logistics can change this later.</p></div><div></div></div>' +
+      '<div class="row2"><div><label for="f_bdname">BD/PMC name *</label><input id="f_bdname" value="' + esc(r && r.bdPmc ? r.bdPmc : (r && r.doHdr && r.doHdr.pmc ? r.doHdr.pmc : "")) + '" placeholder="e.g. Surabhi Singh"></div><div><label for="f_bdphone">BD/PMC contact (10 digits) *</label><input id="f_bdphone" inputmode="numeric" value="' + esc(r && r.bdPhone ? r.bdPhone : (r && r.doHdr && r.doHdr.pocNo ? r.doHdr.pocNo : "")) + '" placeholder="e.g. 9810098100"></div></div>' +
       '<label for="f_dofile">Upload DO * <small>(PDF or photo)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "Upload the DO as a PDF, or take a photo of it. The proto codes, quantities and Accounts status are read from it. Check them before you submit.");
   } else {
     html += '<div><label for="f_lot">Dispatch lot *</label><select id="f_lot">' + lotOptions(pc, r && r.lot) + '</select></div></div>' +
       '<div class="row2"><div><label for="f_do">DO number *</label><input id="f_do" value="' + v("doNo") + '" placeholder="Read from the DO, or type it"></div><div><label for="f_cont">Container size *</label><select id="f_cont"><option value="">Select...</option><option value="20"' + (r && r.containerSize === "20" ? " selected" : "") + '>20</option><option value="40"' + (r && r.containerSize === "40" ? " selected" : "") + '>40</option></select></div></div><p class="note" style="margin:0 0 8px">POD, FPOD, approx. weight, Incoterm, ETD, ETA, forwarder and CHA are added by Dinesh ji (Export Shipping). He can also change the container size.</p><label for="f_date">Dispatch date and time * <small>(mandatory, 72 hours notice needed)</small></label><input id="f_date" type="datetime-local" oninput="leadHint()" onchange="leadHint()"' + (r && r.dispatchDate ? ' value="' + toLocalInput(r.dispatchDate) + '"' : "") + '><div id="lead" class="hint"></div>' +
+      '<div class="row2"><div><label for="f_bdname">BD/PMC name *</label><input id="f_bdname" value="' + esc(r && r.bdPmc ? r.bdPmc : (r && r.doHdr && r.doHdr.pmc ? r.doHdr.pmc : "")) + '" placeholder="e.g. Surabhi Singh"></div><div><label for="f_bdphone">BD/PMC contact (10 digits) *</label><input id="f_bdphone" inputmode="numeric" value="' + esc(r && r.bdPhone ? r.bdPhone : (r && r.doHdr && r.doHdr.pocNo ? r.doHdr.pocNo : "")) + '" placeholder="e.g. 9810098100"></div></div>' +
       '<label for="f_dofile">Upload DO * <small>(PDF or photo)</small></label>' + uploadBox(draft.file ? "Current DO: " + esc(draft.file.name) + ". Upload again to replace it." : "Upload the DO as a PDF, or take a photo of it. The proto codes, quantities and Accounts status are read from it. Check them before you submit.");
   }
   if (info) html += '<label>Your reply to ' + esc(r.infoReq.by) + ' *</label><textarea id="f_reply" placeholder="e.g. Uploaded the corrected DO"></textarea>';
@@ -2241,6 +2248,9 @@ function submitForm(type, editId){
   var data = {project:r ? r.project : val("f_project")};
   if (!data.project || !projectOf(data.project)) errs.push("Select the project.");
   data.lot = Number(val("f_lot")); data.doNo = val("f_do");
+  data.bdPmc = val("f_bdname"); data.bdPhone = cleanPhone(val("f_bdphone"));
+  if (!data.bdPmc) errs.push("BD/PMC name is required.");
+  if (!/^\d{10}$/.test(data.bdPhone)) errs.push("BD/PMC contact must be 10 digits.");
   if (!data.lot) errs.push("Select the dispatch lot.");
   if (type === "domestic"){
     data.location = val("f_location"); data.freight = radioVal("f_freight"); data.unloading = radioVal("f_unload"); data.retScope = radioVal("f_ret") || "ievo";
@@ -3151,6 +3161,12 @@ function lgAlerts(){
       if (g) out.push({kind:"gate", r:r, t:t, text:"Truck " + t.no + " was returned at the " + SITES[g.site] + " gate (" + (g.dir === "in" ? "entry" : "exit") + "): " + g.reason + "."});
       var due = billsDue(r, t), nx = (t.texp || []).length;
       if (due && !t.billsDone && now() > due - 3 * 24 * H && now() < due + 23 * 24 * H) out.push({kind:"bills", r:r, t:t, text:"Bills for truck " + t.no + " due by " + fmtFull(due) + (now() > due ? " (overdue)" : "") + ". " + (nx ? billsMissing(r, t) + " of " + nx + " expense(s) without a bill." : "No expenses entered for this trip yet.")});
+    }
+    if (!t.link && t.vb && t.vb.status === "draft"){
+      var vbb = t.vb, d1 = t.dispatchedAt, d2 = t.deliveredAt || (t.ret && t.ret.reachedAt);
+      if (vbb.fromDate && d1 && Math.abs(isoDay(vbb.fromDate) - dayStart(d1)) > 2 * 24 * H) out.push({kind:"vbill", r:r, t:t, text:"Vendor bill " + vbb.invNo + " for " + t.no + ": start date " + vbb.fromDate + " differs from dispatch " + dayFmt(d1) + "."});
+      if (vbb.toDate && d2 && Math.abs(isoDay(vbb.toDate) - dayStart(d2)) > 2 * 24 * H) out.push({kind:"vbill", r:r, t:t, text:"Vendor bill " + vbb.invNo + " for " + t.no + ": end date " + vbb.toDate + " differs from delivery " + dayFmt(d2) + "."});
+      if (vbb.site){ var loc = (t.dest || r.location || "").toLowerCase(), bs = vbb.site.toLowerCase(); if (loc && bs.indexOf(loc) < 0 && loc.indexOf(bs) < 0) out.push({kind:"vbill", r:r, t:t, text:"Vendor bill " + vbb.invNo + " for " + t.no + ": site '" + vbb.site + "' may differ from trip destination '" + (t.dest || r.location) + "'."}); }
     }
     var slw = !t.link && t.status === "dispatched" && !t.reachedAt && !t.unloadAt ? ievoSlow(t) : null;
     if (slw) out.push({kind:"slow", r:r, t:t, text:"I.EVO truck " + t.no + " has covered " + slw.done + " of " + t.km + " km. At " + IEVO_DAY[0] + " to " + IEVO_DAY[1] + " km a day it should have covered about " + slw.exp + " km by now."});
@@ -4202,9 +4218,11 @@ var gateQ = "", gateSite = "";
 /* ---------- Security at the ICM and Shruti gates ----------
    In and out are recorded per factory. Each time: a photo of the number plate, read by OCR and matched to the truck Logistics
    entered; the guard confirms (OK) or turns the truck back (Return), because OCR can misread. At entry the guard also photographs
-   the driving licence and checks the vehicle papers. Parivahan (RC, insurance, PUC, fitness, permit, licence) is not connected
-   yet, so the dates are typed from the papers for now. */
+   the driving licence and checks the vehicle papers. Each paper (RC, insurance, PUC, fitness, permit) can be photographed
+   and AI reads the valid-till date; the guard can also type the dates. */
 var PAPERS = [["rc", "RC"], ["ins", "Insurance"], ["puc", "PUC"], ["fit", "Fitness"], ["permit", "Permit"]];
+var DOC_TO_PAPER = {rc:"rc", ins:"ins", insq:"ins", puc:"puc", fit:"fit", np:"permit", npa:"permit", sp:"permit"};
+var DOC_DATE_FIELD = {rc:"validUpto", ins:"to", insq:"to", puc:"validUpto", fit:"expiry", np:"to", npa:"to", sp:"to"};
 function mySite(){ if (gateSite) return gateSite; var p = (S.prefs || {})["site_" + me().id]; return p || me().site || "icm"; }
 function setGateSite(v){ gateSite = v; S.prefs = S.prefs || {}; S.prefs["site_" + me().id] = v; save(); render(); }
 function tSites(r, t){ var o = []; sharedLegs(r, t).forEach(function(L){ var k = loadSite(L.r); if (o.indexOf(k) < 0) o.push(k); }); return o; }
@@ -4302,6 +4320,27 @@ function gcReadDl(m){
   ocrDl(m.data).then(function(no){ if (!$("gc_dln")) return; if (no){ $("gc_dln").value = no; st.textContent = "Licence number read by the system. Check it against the card."; } else st.textContent = "Could not read the licence number. Type it from the card."; })
     .catch(function(){ if ($("gc_dlo")) st.textContent = "Automatic reading is not available here. Type the licence number from the card."; });
 }
+function gcPaperCam(paperKey){
+  camOpen("Photograph the " + PAPERS.filter(function(x){ return x[0] === paperKey; })[0][1], function(m){
+    var st = $("gc_ps_" + paperKey); if (st) st.textContent = "Reading...";
+    var btn = $("gc_pb_" + paperKey); if (btn) btn.disabled = true;
+    shrinkPhoto(dataUrlToFile(m.data, "paper.jpg"), 2000, 0.9).then(function(img){
+      return fetch("/api/doc", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({image:img, hint:paperKey === "permit" ? "np" : paperKey})}).then(function(res){ return res.json().then(function(j){ if (!res.ok) throw j; return j; }); });
+    }).then(function(j){
+      if (!$("gc_p_" + paperKey)) return;
+      var pk = DOC_TO_PAPER[j.type]; var df = DOC_DATE_FIELD[j.type];
+      var dt = j.fields && df ? j.fields[df] : null;
+      if (pk && pk !== paperKey && dt){ var el2 = $("gc_p_" + pk); if (el2 && !el2.value) { el2.value = dt; gcRefresh(); } }
+      if (dt){ $("gc_p_" + paperKey).value = dt; gcRefresh(); }
+      if (st) st.textContent = dt ? "Read by AI: " + (j.type || "").toUpperCase() + " valid till " + dt + ". Check it." : "Could not read the date. Type it from the paper.";
+      if (btn) btn.disabled = false;
+    }).catch(function(e){
+      if (st) st.textContent = e && e.code === "not_configured" ? "AI not available. Type the date from the paper." : "Could not read. Type the date from the paper.";
+      if (btn) btn.disabled = false;
+    });
+  });
+}
+function dataUrlToFile(dataUrl, name){ var m = dataUrl.match(/^data:([^;]+);base64,(.+)$/); if (!m) return null; var bytes = atob(m[2]), arr = new Uint8Array(bytes.length); for (var i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i); return new File([arr], name, {type:m[1]}); }
 function gcRaise(){
   var r = get(GC.rid), t = r && truckOf(r, GC.tid); if (!t || !canDo("security")) return;
   var read = plateNorm($("gc_read").value), m = plateMatch(read, t.no), site = GC.site, dir = GC.dir;
@@ -4323,7 +4362,7 @@ function gateCheckOpen(rid, tid, dir){
   if (dir === "in"){
     h += '<h4 class="sec" style="margin-top:14px">Driver&rsquo;s licence</h4><label>Photo of the driving licence *</label><button type="button" class="camb" id="gc_dl" onclick="gcCam(\'dl\')">Tap to photograph the driving licence</button><div id="gc_dlp"></div><p class="mut" id="gc_dlo" style="margin:4px 0 0"></p>' +
       '<div class="row2"><div><label for="gc_dln">Licence number <small>(read from the photo)</small></label><input id="gc_dln" value="' + esc((P.dl || {}).no || "") + '"></div><div><label for="gc_dlv">Licence valid till *</label><input id="gc_dlv" type="date" value="' + esc((P.dl || {}).till || "") + '" onchange="gcRefresh()"></div></div>' +
-      '<h4 class="sec" style="margin-top:14px">Vehicle papers</h4><p class="mut" style="margin:0 0 6px">Parivahan is not connected yet: type the valid-till dates from the papers. <button type="button" class="btn sm" disabled title="Not available: Parivahan data access for private companies is stopped">Check with Parivahan</button></p><div class="row2">' + PAPERS.map(function(x){ return '<div><label for="gc_p_' + x[0] + '">' + x[1] + ' valid till</label><input id="gc_p_' + x[0] + '" type="date" value="' + esc(P[x[0]] || "") + '" onchange="gcRefresh()"></div>'; }).join("") + '</div><div id="gc_flags" style="margin:6px 0 0"></div>';
+      '<h4 class="sec" style="margin-top:14px">Vehicle papers</h4><p class="mut" style="margin:0 0 6px">Photograph each paper to read the valid-till date, or type it.</p><div class="row2">' + PAPERS.map(function(x){ return '<div><label for="gc_p_' + x[0] + '">' + x[1] + ' valid till</label><div style="display:flex;gap:6px;align-items:center"><input id="gc_p_' + x[0] + '" type="date" value="' + esc(P[x[0]] || "") + '" onchange="gcRefresh()" style="flex:1"><button type="button" class="btn sm" id="gc_pb_' + x[0] + '" onclick="gcPaperCam(\'' + x[0] + '\')" title="Photograph the ' + x[1] + ' to read the date">Read</button></div><p class="mut" id="gc_ps_' + x[0] + '" style="margin:2px 0 0;font-size:11px"></p></div>'; }).join("") + '</div><div id="gc_flags" style="margin:6px 0 0"></div>';
   }
   if (dir === "in" && !(t.odo && t.odo.start)) h += '<label for="gc_odo">Odometer reading (km) <small>(optional)</small></label><input id="gc_odo" type="number" min="0" step="1" inputmode="numeric" style="max-width:240px">';
   h += '<label for="gc_note">Note <small>(needed to let it ' + (dir === "in" ? "in" : "out") + ' when something does not match or a paper is missing or expired, and to return it)</small></label><input id="gc_note"><div class="err" id="gc_err"></div>' +
@@ -4537,6 +4576,20 @@ function stepper(r){
     return '<div class="step ' + c + '"><span>' + (c === "done" ? "&#10003;" : i + 1) + '</span><small>' + s + '</small></div>';
   }).join("") + '</div>';
 }
+function bdPmcMissing(r){
+  if (!canDo("logistics") && !canDo("dispatch")) return '<span class="mut">-</span>';
+  return chip("BD/PMC contact missing", "warn") + ' <button class="btn sm" type="button" onclick="bdPmcEdit(\'' + r.id + '\')">Add</button>' +
+    '<div id="bdfix" style="display:none;margin-top:6px"><div class="row2"><div><label for="bdfix_n">BD/PMC name *</label><input id="bdfix_n" value="' + esc((r.doHdr && r.doHdr.pmc) || "") + '"></div><div><label for="bdfix_p">Contact (10 digits) *</label><input id="bdfix_p" inputmode="numeric"></div></div><div class="err" id="bdfix_e"></div><button class="btn sm pri" onclick="bdPmcSave(\'' + r.id + '\')">Save</button></div>';
+}
+function bdPmcEdit(rid){ var el = $("bdfix"); if (el) el.style.display = ""; }
+function bdPmcSave(rid){
+  var r = get(rid), n = $("bdfix_n").value.trim(), p = cleanPhone($("bdfix_p").value);
+  if (!n) return $("bdfix_e").textContent = "Enter the BD/PMC name.";
+  if (!/^\d{10}$/.test(p)) return $("bdfix_e").textContent = "Contact must be 10 digits.";
+  r.bdPmc = n; r.bdPhone = p;
+  addLog(r, "BD/PMC contact added: " + n + " " + p);
+  save(); render(); toast("BD/PMC contact saved");
+}
 function detailView(id, focusTid){
   var r = get(id);
   if (!r) return '<div class="banner warn">Request not found. <a href="#/dashboard">Back to dashboard</a></div>';
@@ -4554,8 +4607,8 @@ function detailView(id, focusTid){
   html += '<div class="card"><h3>Request Details</h3><div class="dkv">';
   var pj = projectOf(r.project) || {};
   var rows = r.type === "domestic"
-    ? [["Project", '<a href="#/project/' + esc(r.project) + '">' + esc(r.project) + '</a> &middot; ' + esc(pj.name || "")], ["Client", esc(pj.client || "-")], ["PMC", esc(pj.pmc || "-")], ["BD", esc(pj.bd || "-")], ["Dispatch lot", r.lot ? "Lot " + r.lot + " of " + (pj.lots || "?") : "-"], ["Location", esc(r.location)], ["DO number", esc(r.doNo || "-") + (r.doFile ? '<br><span class="mut">' + esc(r.doFile.name) + '</span>' + (r.doFile.data ? ' <a href="#" onclick="viewDO(\'' + r.id + '\');return false">View DO</a>' : "") : "")], ["DO date", esc((r.doHdr && r.doHdr.date) || "-")], ["BDC-PMC", esc((r.doHdr && r.doHdr.pmc) || "-")], ["Site contact", r.doHdr && r.doHdr.poc ? esc(r.doHdr.poc) + (r.doHdr.pocNo ? '<br><a class="tel" href="tel:' + esc(r.doHdr.pocNo) + '">' + esc(r.doHdr.pocNo) + '</a>' : "") : "-"], ["Payment mode", esc((r.doHdr && r.doHdr.payment) || "-")], ["Freight scope", SCOPE[r.freight] || "-"], ["Unloading scope", SCOPE[r.unloading] || "-"], ["Return journey scope", retScopeCell(r)], ["Loading at", r.loadSite ? SITES[r.loadSite] : '<span class="mut">Dispatch to choose</span>'], ["Approx. weight", r.weight ? r.weight + " kg" : '<span class="mut">Dispatch sets at review</span>'], ["Special requests", esc(r.special || "None")], ["Vehicles", r.trucksNeeded ? esc(r.vehicleSize) : '<span class="mut">Dispatch decides at review</span>'], ["Raised by", esc(r.raisedBy)], ["Raised at", fmtFull(r.created)]]
-    : [["Project", '<a href="#/project/' + esc(r.project) + '">' + esc(r.project) + '</a>' + (pj.name ? " &middot; " + esc(pj.name) : "")], ["Client", esc(pj.client || "-")], ["PMC", esc(pj.pmc || "-")], ["BD", esc(pj.bd || "-")], ["Dispatch lot", r.lot ? "Lot " + r.lot + " of " + (pj.lots || "?") : "-"], ["DO number", esc(r.doNo || "-") + (r.doFile ? '<br><span class="mut">' + esc(r.doFile.name) + '</span>' : "")], ["DO date", esc((r.doHdr && r.doHdr.date) || "-")], ["Container size", esc(r.containerSize || "-") + (r.sizeBy ? ' <span class="mut">(changed by ' + esc(r.sizeBy) + ')</span>' : "")], ["Loading", r.loadMode ? esc(LOADMODE[r.loadMode]) : '<span class="mut">Dinesh ji to choose</span>'], ["POD", shipVal(r.pod || (r.fpod ? "" : r.destination))], ["FPOD", shipVal(r.fpod)], ["Approx. weight", r.weight ? r.weight + " kg" : shipVal("")], ["Incoterm", shipVal(r.incoterm)], ["ETD", r.etd ? fmtFull(r.etd) : shipVal("")], ["ETA", r.eta ? fmtFull(r.eta) : shipVal("")], ["Forwarder", shipVal(r.forwarder)], ["CHA / Transporter", shipVal(r.cha)], ["Dispatch date", fmtFull(r.dispatchDate)], ["Raised by", esc(r.raisedBy)], ["Raised at", fmtFull(r.created)]];
+    ? [["Project", '<a href="#/project/' + esc(r.project) + '">' + esc(r.project) + '</a> &middot; ' + esc(pj.name || "")], ["Client", esc(pj.client || "-")], ["PMC", esc(pj.pmc || "-")], ["BD", esc(pj.bd || "-")], ["Dispatch lot", r.lot ? "Lot " + r.lot + " of " + (pj.lots || "?") : "-"], ["Location", esc(r.location)], ["DO number", esc(r.doNo || "-") + (r.doFile ? '<br><span class="mut">' + esc(r.doFile.name) + '</span>' + (r.doFile.data ? ' <a href="#" onclick="viewDO(\'' + r.id + '\');return false">View DO</a>' : "") : "")], ["DO date", esc((r.doHdr && r.doHdr.date) || "-")], ["BD/PMC", r.bdPmc ? esc(r.bdPmc) + (r.bdPhone ? ' <a class="tel" href="tel:' + esc(r.bdPhone) + '">' + esc(r.bdPhone) + '</a>' : "") : bdPmcMissing(r)], ["Site contact", r.doHdr && r.doHdr.poc ? esc(r.doHdr.poc) + (r.doHdr.pocNo ? '<br><a class="tel" href="tel:' + esc(r.doHdr.pocNo) + '">' + esc(r.doHdr.pocNo) + '</a>' : "") : "-"], ["Payment mode", esc((r.doHdr && r.doHdr.payment) || "-")], ["Freight scope", SCOPE[r.freight] || "-"], ["Unloading scope", SCOPE[r.unloading] || "-"], ["Return journey scope", retScopeCell(r)], ["Loading at", r.loadSite ? SITES[r.loadSite] : '<span class="mut">Dispatch to choose</span>'], ["Approx. weight", r.weight ? r.weight + " kg" : '<span class="mut">Dispatch sets at review</span>'], ["Special requests", esc(r.special || "None")], ["Vehicles", r.trucksNeeded ? esc(r.vehicleSize) : '<span class="mut">Dispatch decides at review</span>'], ["Raised by", esc(r.raisedBy)], ["Raised at", fmtFull(r.created)]]
+    : [["Project", '<a href="#/project/' + esc(r.project) + '">' + esc(r.project) + '</a>' + (pj.name ? " &middot; " + esc(pj.name) : "")], ["Client", esc(pj.client || "-")], ["PMC", esc(pj.pmc || "-")], ["BD", esc(pj.bd || "-")], ["Dispatch lot", r.lot ? "Lot " + r.lot + " of " + (pj.lots || "?") : "-"], ["DO number", esc(r.doNo || "-") + (r.doFile ? '<br><span class="mut">' + esc(r.doFile.name) + '</span>' : "")], ["DO date", esc((r.doHdr && r.doHdr.date) || "-")], ["BD/PMC", r.bdPmc ? esc(r.bdPmc) + (r.bdPhone ? ' <a class="tel" href="tel:' + esc(r.bdPhone) + '">' + esc(r.bdPhone) + '</a>' : "") : bdPmcMissing(r)], ["Container size", esc(r.containerSize || "-") + (r.sizeBy ? ' <span class="mut">(changed by ' + esc(r.sizeBy) + ')</span>' : "")], ["Loading", r.loadMode ? esc(LOADMODE[r.loadMode]) : '<span class="mut">Dinesh ji to choose</span>'], ["POD", shipVal(r.pod || (r.fpod ? "" : r.destination))], ["FPOD", shipVal(r.fpod)], ["Approx. weight", r.weight ? r.weight + " kg" : shipVal("")], ["Incoterm", shipVal(r.incoterm)], ["ETD", r.etd ? fmtFull(r.etd) : shipVal("")], ["ETA", r.eta ? fmtFull(r.eta) : shipVal("")], ["Forwarder", shipVal(r.forwarder)], ["CHA / Transporter", shipVal(r.cha)], ["Dispatch date", fmtFull(r.dispatchDate)], ["Raised by", esc(r.raisedBy)], ["Raised at", fmtFull(r.created)]];
   html += rows.map(function(x){ return '<div><span class="k">' + x[0] + '</span><div class="v">' + x[1] + '</div></div>'; }).join("") + '</div>' + progressLine(r) + '</div>';
   html += tallyCard(r);
   if (r.doLines && sees("proto", r)) html += doCard(r);
@@ -5789,7 +5842,7 @@ function findTruckPanel(r){
   h += o.map(function(i){ var v = r.vehicles[i], m = fleetMatch(v.size), aw = [];
     qs.forEach(function(q){ awardSlotsLeft(q).forEach(function(s){ if (s.size === v.size && s.left > 0) aw.push({q:q, s:s}); }); });
     return '<div class="ftrow"><div><strong>V' + (i + 1) + ': ' + esc(v.size) + '</strong></div><div>' +
-      (m.length ? m.map(function(f){ return '<button type="button" class="btn sm ok" onclick="fleetUse(\'' + r.id + '\',' + i + ',\'' + f.id + '\')">Use I.EVO ' + esc(f.no) + '</button>'; }).join(" ") : '<span class="mut">No I.EVO ' + esc(v.size) + ' is free.</span>') +
+      (m.length ? m.map(function(f){ return '<button type="button" class="btn sm ok" onclick="fleetUse(\'' + r.id + '\',' + i + ',\'' + f.id + '\')">Use I.EVO ' + esc(f.no) + (f.payload ? ' (' + f.payload.toLocaleString("en-IN") + ' kg)' : "") + '</button>'; }).join(" ") : '<span class="mut">No I.EVO ' + esc(v.size) + ' is free.</span>') +
       (aw.length ? ' ' + aw.map(function(x){ return '<button type="button" class="btn sm pri" onclick="awardUse(\'' + r.id + '\',' + i + ',\'' + x.q.id + '\',' + x.s.i + ')">Book ' + esc(vendorOf(awardOf(x.q).vid).name) + ' at ' + inr(x.s.rate) + ' (' + esc(x.q.ref) + ')</button>'; }).join(" ") : "") + '</div></div>';
   }).join("");
   if (qs.length) h += '<div class="ftbids">' + qs.map(function(q){ var B = q.status === "open" ? null : board(q), sg = B && B.filter(function(x){ return x.suggested; })[0];
@@ -6123,9 +6176,15 @@ function num(v){ return v === "" || v == null || isNaN(+v) ? null : +v; }
 /* the sheet's per-day and per-km figures for a vehicle */
 function vCalc(v){
   var tyreKm = v.tyreKm != null ? v.tyreKm : (v.tyres ? 10250 * v.tyres / 75000 : null);
-  var nextSvc = v.lastSvcKm != null ? v.lastSvcKm + 20000 : null;
+  var s = v.svc || {}, nextSvc, nextSvcDate = null;
+  if (s.nextKm != null) nextSvc = s.nextKm;
+  else nextSvc = v.lastSvcKm != null ? v.lastSvcKm + 20000 : null;
+  if (s.nextDate) nextSvcDate = isoDay(s.nextDate);
+  else if (v.lastSvcDate) nextSvcDate = isoDay(v.lastSvcDate) + 182 * 24 * 3600000;
+  var kmLeft = nextSvc != null && v.odo != null ? nextSvc - v.odo : null;
+  var daysLeft = nextSvcDate != null ? Math.floor((nextSvcDate - dayStart(now())) / (24 * 3600000)) : null;
   return {emiDay:v.emi != null ? v.emi / 24 : null, intDay:v.emiInt != null ? v.emiInt / 24 : null, tyreKm:tyreKm,
-    insDay:v.insYear != null ? v.insYear / 365 + 2500 / 365 : null, nextSvc:nextSvc, kmLeft:nextSvc != null && v.odo != null ? nextSvc - v.odo : null,
+    insDay:v.insYear != null ? v.insYear / 365 + 2500 / 365 : null, nextSvc:nextSvc, nextSvcDate:nextSvcDate, kmLeft:kmLeft, daysLeft:daysLeft,
     fuelKm:v.mileage > 0 && v.fuelPrice > 0 ? v.fuelPrice / v.mileage : null};
 }
 /* a date that is past or within `days` */
@@ -6197,9 +6256,35 @@ function vehiclesPage(){
   if (!canDo("logistics")) return '<div class="banner">Vehicles are kept by Logistics.</div>';
   var V = (S.vehicles || []).slice().sort(function(a, b){ return (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.no.localeCompare(b.no); });
   var h = '<h2>I.EVO Vehicles</h2><p class="note">Every field of the Logistics sheet (Vehicle Details and Vehicle Service Record). Logistics checks this fleet first for every DO. ' + importBtn() + '</p>' + docsBulkCard();
-  h += '<div class="card"><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Size</th><th>Make &amp; model</th><th class="n">Km reading</th><th>Service</th><th>Papers</th><th>Now</th></tr></thead><tbody>' + (V.length ? V.map(function(v){ var c = vCalc(v), b = vehicleBusy(v), pf = PAPERS_V.map(function(p){ var f = dueFlag(v[p[0] + "Renew"], 15); return f ? chip(p[1] + " " + f.txt, f.bad ? "bad" : "warn") : ""; }).join(" ");
-    return '<tr class="' + (v.active ? "" : "off") + '"><td><a href="#/vehicles/' + v.id + '"><strong>' + esc(v.no) + '</strong></a><div class="mut">' + esc(v.regCo || "") + '</div></td><td>' + esc(v.size) + '<div class="mut">' + esc(v.body || "") + '</div></td><td>' + esc(v.make || "-") + '</td><td class="n">' + (v.odo != null ? v.odo.toLocaleString("en-IN") : "-") + '</td><td>' + (c.kmLeft != null ? (c.kmLeft <= 1000 ? chip(c.kmLeft <= 0 ? "Service overdue" : c.kmLeft + " km left", c.kmLeft <= 0 ? "bad" : "warn") : c.kmLeft.toLocaleString("en-IN") + " km left") : '<span class="mut">-</span>') + '</td><td>' + (pf || '<span class="mut">OK</span>') + '</td><td>' + (!v.active ? chip("Inactive", "grey") : b ? chip("Busy", "warn") + ' <span class="mut">' + esc(b.why) + '</span>' : chip("Free", "ok")) + '</td></tr>'; }).join("") : '<tr><td colspan="7" class="mut">No vehicles yet.</td></tr>') + '</tbody></table></div><div class="btns" style="justify-content:flex-start"><a class="btn pri" href="#/vehicles/new">+ Add Vehicle</a></div></div>';
+  h += '<div class="card"><div class="wrap"><table><thead><tr><th>Vehicle</th><th>Size</th><th>Make &amp; model</th><th class="n">Payload (kg)</th><th class="n">Km reading</th><th>Service</th><th>Papers</th><th>Now</th></tr></thead><tbody>' + (V.length ? V.map(function(v){ var c = vCalc(v), b = vehicleBusy(v), pf = PAPERS_V.map(function(p){ var f = dueFlag(v[p[0] + "Renew"], 15); return f ? chip(p[1] + " " + f.txt, f.bad ? "bad" : "warn") : ""; }).join(" ");
+    var svcBad = c.kmLeft != null && c.kmLeft <= 0 || c.daysLeft != null && c.daysLeft <= 0, svcWarn = !svcBad && (c.kmLeft != null && c.kmLeft <= 1000 || c.daysLeft != null && c.daysLeft <= 15);
+    var svcTxt = c.nextSvc != null || c.nextSvcDate != null ? 'Next: ' + (c.nextSvc != null ? c.nextSvc.toLocaleString("en-IN") + ' km' : "") + (c.nextSvc != null && c.nextSvcDate != null ? " or " : "") + (c.nextSvcDate != null ? dayFmt(c.nextSvcDate) : "") + (c.kmLeft != null ? '<br><span class="mut">' + c.kmLeft.toLocaleString("en-IN") + ' km left</span>' : "") + (c.daysLeft != null ? '<br><span class="mut">' + c.daysLeft + ' day' + (c.daysLeft === 1 ? '' : 's') + ' left</span>' : "") : '<span class="mut">Not set</span>';
+    return '<tr class="' + (v.active ? "" : "off") + '"><td><a href="#/vehicles/' + v.id + '"><strong>' + esc(v.no) + '</strong></a><div class="mut">' + esc(v.regCo || "") + '</div></td><td>' + esc(v.size) + '<div class="mut">' + esc(v.body || "") + '</div></td><td>' + esc(v.make || "-") + '</td><td class="n">' + (v.payload != null ? v.payload.toLocaleString("en-IN") : "-") + '</td><td class="n">' + (v.odo != null ? v.odo.toLocaleString("en-IN") : "-") + '</td><td>' + (svcBad ? chip("Due", "bad") + ' ' : svcWarn ? chip("Soon", "warn") + ' ' : "") + svcTxt + '</td><td>' + (pf || '<span class="mut">OK</span>') + '</td><td>' + (!v.active ? chip("Inactive", "grey") : b ? chip("Busy", "warn") + ' <span class="mut">' + esc(b.why) + '</span>' : chip("Free", "ok")) + '</td></tr>'; }).join("") : '<tr><td colspan="8" class="mut">No vehicles yet.</td></tr>') + '</tbody></table></div><div class="btns" style="justify-content:flex-start"><a class="btn pri" href="#/vehicles/new">+ Add Vehicle</a></div></div>';
   return h;
+}
+function vSvcInfo(v, c){
+  var s = v.svc || {}, sg = svcSuggest(v), docs = svcDocs(v);
+  var h = '<div style="margin:0 0 8px">';
+  if (s.lastKm != null || v.lastSvcKm != null){
+    var lk = s.lastKm != null ? s.lastKm : v.lastSvcKm, ld = s.lastDate || v.lastSvcDate;
+    var lastDoc = docs.length ? docs[docs.length - 1] : null, ws = lastDoc ? lastDoc.fields.workshop : null;
+    h += '<p style="margin:0"><strong>Last service:</strong> ' + (lk != null ? lk.toLocaleString("en-IN") + ' km' : "") + (ld ? ', ' + dayFmt(isoDay(ld)) : "") + (ws ? ', ' + esc(ws) : "") + '.</p>';
+  }
+  if (c.nextSvc != null || c.nextSvcDate != null){
+    h += '<p style="margin:0"><strong>Next service:</strong> ' + (c.nextSvc != null ? c.nextSvc.toLocaleString("en-IN") + ' km' : "") + (c.nextSvcDate != null ? (c.nextSvc != null ? ' or ' : '') + dayFmt(c.nextSvcDate) : "") + '.' +
+      (c.kmLeft != null ? ' ' + c.kmLeft.toLocaleString("en-IN") + ' km left.' : "") +
+      (c.daysLeft != null ? ' ' + c.daysLeft + ' day' + (c.daysLeft === 1 ? '' : 's') + ' left.' : "") + '</p>';
+    var svcBad = (c.kmLeft != null && c.kmLeft <= 0) || (c.daysLeft != null && c.daysLeft <= 0), svcWarn = !svcBad && ((c.kmLeft != null && c.kmLeft <= 1000) || (c.daysLeft != null && c.daysLeft <= 15));
+    if (svcBad) h += '<p style="margin:0">' + chip("Service due", "bad") + '</p>';
+    else if (svcWarn) h += '<p style="margin:0">' + chip("Service coming up", "warn") + '</p>';
+  }
+  h += '<p class="note" style="margin:2px 0 0">Interval: ' + esc(sg.basis) + '.</p>';
+  if (docs.length){
+    h += '<h4 class="sec" style="margin-top:8px">Service History (' + docs.length + ')</h4><div class="wrap"><table><thead><tr><th>Date</th><th class="n">Km</th><th>Workshop</th><th>Invoice</th><th class="n">Amount</th><th>Gap to next</th><th></th></tr></thead><tbody>' +
+      docs.slice().reverse().map(function(d){ return '<tr><td>' + dayFmt(isoDay(d.fields.date)) + '</td><td class="n">' + (+d.fields.km).toLocaleString("en-IN") + '</td><td>' + esc(d.fields.workshop || "-") + '</td><td>' + esc(d.fields.invoiceNo || "-") + '</td><td class="n">' + inr(+d.fields.amount) + '</td><td>' + (d.nextKm ? (d.nextKm - (+d.fields.km || 0)).toLocaleString("en-IN") + ' km, ' + Math.round((isoDay(d.nextDate) - isoDay(d.fields.date)) / (24 * 3600000)) + ' days' : '-') + '</td><td>' + (d.photo ? '<button class="btn sm" onclick="docView(\'' + d.id + '\')">Photo</button>' : "") + '</td></tr>'; }).join("") +
+      '</tbody></table></div>';
+  }
+  return h + '</div>';
 }
 function vehiclePage(id){
   if (!canDo("logistics")) return vehiclesPage();
@@ -6210,7 +6295,9 @@ function vehiclePage(id){
     r2('<div><label for="vh_body">Body</label><select id="vh_body">' + BODIES.map(function(s){ return '<option' + (v.body === s ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></div>', f("vh_make", "Make &amp; model", v.make)) +
     r2(f("vh_model", "Model no", v.model), f("vh_reg", "Registered in company (e.g. I.C.M., GMHPL)", v.regCo)) +
     r2('<div><label for="vh_co">Owner company *</label><select id="vh_co"><option value="IEVO"' + (vehCo(v) === "IEVO" ? " selected" : "") + '>I.EVO</option><option value="ICM"' + (vehCo(v) === "ICM" ? " selected" : "") + '>ICM</option></select></div>', '<div><p class="note" style="margin:26px 0 0">When this truck carries a DO billed by the other company, a proforma invoice is raised on it.</p></div>') +
-    r2(f("vh_pay", "Payload (kg)", v.payload, "number", ' min="0"'), f("vh_gw", "Gross weight (kg)", v.gross, "number", ' min="0"')) +
+    r2(f("vh_unl", "Unladen weight (kg)", v.unladen, "number", ' min="0" onchange="wgtCalc()"'), f("vh_pay", "Payload (kg)", v.payload, "number", ' min="0" onchange="wgtCalc()"')) +
+    r2(f("vh_gw", "Gross weight (kg)", v.gross, "number", ' min="0" onchange="wgtCalc()"'), '<div><p class="note" style="margin:26px 0 0">Fill any 2 of unladen, payload, gross and the third is calculated.' + (v.wgtLocked ? ' ' + chip("Locked", "grey") : "") + '</p></div>') +
+    r2(f("vh_eng", "Engine no *", v.engine, "", ' style="text-transform:uppercase" maxlength="20"'), f("vh_chs", "Chassis no (VIN) *", v.chassis, "", ' style="text-transform:uppercase" maxlength="17"')) +
     r2(f("vh_rd", "Registration date", v.regnDate, "date"), f("vh_rc", "RC no", v.rc)) +
     r2(f("vh_pd", "Date of purchasing", v.purchased, "date"), f("vh_pi", "Purchase invoice no", v.purchaseInv)) +
     r2(f("vh_odo", "Current reading (km)", v.odo, "number", ' min="0"'), f("vh_drv", "Assigned driver <small>(usual; each trip picks its own)</small>", v.driver)) +
@@ -6223,24 +6310,44 @@ function vehiclePage(id){
     r2(f("vh_rate", "Per-km charge (\u20b9, indicative)", v.rate, "number", ' min="0" step="0.5"')) +
     (v.id ? '<p class="note">Worked out as in the sheet: EMI per day ' + (c.emiDay != null ? inr(c.emiDay) : "-") + ' (EMI / 24) &middot; EMI interest per day ' + (c.intDay != null ? inr(c.intDay) : "-") + ' (interest / 24) &middot; tyre ' + (c.tyreKm != null ? inr(c.tyreKm) : "-") + ' per km &middot; insurance and papers ' + (c.insDay != null ? inr(c.insDay) : "-") + ' per day (yearly / 365 + 2,500 / 365) &middot; fuel ' + (c.fuelKm != null ? inr(c.fuelKm) : "-") + ' per km (fuel price / mileage).</p>' : "") +
     '<h3 style="margin-top:16px">Service</h3>' + r2(f("vh_sk", "Last service at (km)", v.lastSvcKm, "number", ' min="0"'), f("vh_sd", "Last service date", v.lastSvcDate, "date")) +
-    (c.nextSvc != null ? '<p class="note">Next service at ' + c.nextSvc.toLocaleString("en-IN") + ' km (last + 20,000)' + (c.kmLeft != null ? ', ' + c.kmLeft.toLocaleString("en-IN") + ' km left' : "") + '.</p>' : "") +
+    (v.id ? vSvcInfo(v, c) : "") +
     '<h3 style="margin-top:16px">Papers</h3>' + r2(f("vh_insco", "Insurance company", v.insCo), f("vh_pol", "Insurance policy no", v.policy)) +
     PAPERS_V.map(function(p){ var fl = dueFlag(v[p[0] + "Renew"], 15); return '<div class="row2">' + f("vh_" + p[0] + "I", p[1] + ": issue date", v[p[0] + "Issue"], "date") + '<div><label for="vh_' + p[0] + 'R">' + p[1] + ': renewal date ' + (fl ? chip(fl.txt, fl.bad ? "bad" : "warn") : "") + '</label><input id="vh_' + p[0] + 'R" type="date" value="' + esc(v[p[0] + "Renew"] || "") + '"></div></div>'; }).join("") +
     '<div class="err" id="vh_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="vehSave(\'' + v.id + '\')">' + (v.id ? "Save Vehicle" : "Add Vehicle") + '</button>' + (v.id ? '<button class="btn ' + (v.active ? "bad" : "ok") + '" onclick="vehToggle(\'' + v.id + '\')">' + (v.active ? "Deactivate" : "Reactivate") + '</button>' : "") + '<a class="btn" href="#/vehicles">Cancel</a></div></div>';
   if (v.id) h = h.replace('<div class="card"><h3>Basic Details</h3>', vDocsCard(v) + ureaCard(v) + '<div class="card"><h3>Basic Details</h3>');
   return h;
 }
+function wgtCalc(){
+  var u = +gv("vh_unl") || 0, p = +gv("vh_pay") || 0, g = +gv("vh_gw") || 0;
+  if (u && p && !g && $("vh_gw")) $("vh_gw").value = u + p;
+  else if (u && g && !p && $("vh_pay")) $("vh_pay").value = g - u;
+  else if (p && g && !u && $("vh_unl")) $("vh_unl").value = g - p;
+}
 function vehSave(id){
   if (!canDo("logistics")) return; var g = function(k){ return ($(k) || {}).value || ""; }, e = function(m){ $("vh_err").textContent = m; };
   var no = g("vh_no").trim().toUpperCase().replace(/\s+/g, " "), sz = g("vh_sz");
   if (!no || !sz) return e("Enter the vehicle number and size."); if ((S.vehicles || []).some(function(x){ return x.id !== id && plateKey(x.no) === plateKey(no); })) return e("This vehicle is already in the list.");
-  var nums = ["vh_pay", "vh_gw", "vh_odo", "vh_emi", "vh_ep", "vh_ei", "vh_ty", "vh_tk", "vh_ur", "vh_iy", "vh_mi", "vh_fp", "vh_rto", "vh_rate", "vh_sk"];
+  var eng = g("vh_eng").trim().toUpperCase().replace(/\s/g, ""), chs = g("vh_chs").trim().toUpperCase().replace(/\s/g, "");
+  if (!eng || !chs) return e("Engine no and chassis no are required.");
+  if (!/^[A-Z0-9]{6,20}$/.test(eng)) return e("Engine no must be 6 to 20 letters and digits.");
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(chs)) return e("Chassis no must be 17 characters (letters and digits, no I, O or Q).");
+  if ((S.vehicles || []).some(function(x){ return x.id !== id && x.chassis === chs; })) return e("Chassis no " + chs + " is already on another vehicle.");
+  if ((S.vehicles || []).some(function(x){ return x.id !== id && x.engine === eng; })) return e("Engine no " + eng + " is already on another vehicle.");
+  var nums = ["vh_unl", "vh_pay", "vh_gw", "vh_odo", "vh_emi", "vh_ep", "vh_ei", "vh_ty", "vh_tk", "vh_ur", "vh_iy", "vh_mi", "vh_fp", "vh_rto", "vh_rate", "vh_sk"];
   for (var i = 0; i < nums.length; i++){ var x = g(nums[i]); if (x !== "" && !(+x >= 0)) return e("Numbers cannot be negative."); }
   var v = id ? S.vehicles.filter(function(x){ return x.id === id; })[0] : {id:"FV" + now().toString(36), active:true};
-  Object.assign(v, {no:no, size:sz, body:g("vh_body"), make:g("vh_make").trim(), model:g("vh_model").trim(), regCo:g("vh_reg").trim(), ownerCo:g("vh_co") || "IEVO", payload:num(g("vh_pay")), gross:num(g("vh_gw")), regnDate:g("vh_rd"), rc:g("vh_rc").trim(), purchased:g("vh_pd"), purchaseInv:g("vh_pi").trim(), odo:num(g("vh_odo")), driver:g("vh_drv").trim(),
+  var unl = num(g("vh_unl")), pay = num(g("vh_pay")), gw = num(g("vh_gw"));
+  if (v.wgtLocked && (unl != null || pay != null || gw != null)){
+    if (unl != null && v.unladen != null && unl !== v.unladen) return e("Weight is locked. Clear the lock before changing unladen weight.");
+    if (pay != null && v.payload != null && pay !== v.payload) return e("Weight is locked. Clear the lock before changing payload.");
+    if (gw != null && v.gross != null && gw !== v.gross) return e("Weight is locked. Clear the lock before changing gross weight.");
+  }
+  if (!v.wgtLocked && (unl != null || pay != null || gw != null)){ v.wgtLocked = true; }
+  Object.assign(v, {no:no, size:sz, body:g("vh_body"), make:g("vh_make").trim(), model:g("vh_model").trim(), regCo:g("vh_reg").trim(), ownerCo:g("vh_co") || "IEVO", engine:eng, chassis:chs, unladen:unl, payload:pay, gross:gw, regnDate:g("vh_rd"), rc:g("vh_rc").trim(), purchased:g("vh_pd"), purchaseInv:g("vh_pi").trim(), odo:num(g("vh_odo")), driver:g("vh_drv").trim(),
     emi:num(g("vh_emi")), emiPrin:num(g("vh_ep")), emiInt:num(g("vh_ei")), tyres:num(g("vh_ty")), tyreKm:num(g("vh_tk")), urea:num(g("vh_ur")), insYear:num(g("vh_iy")), mileage:num(g("vh_mi")), fuelPrice:num(g("vh_fp")), rtoKm:num(g("vh_rto")), rate:num(g("vh_rate")), lastSvcKm:num(g("vh_sk")), lastSvcDate:g("vh_sd"), insCo:g("vh_insco").trim(), policy:g("vh_pol").trim()});
   PAPERS_V.forEach(function(p){ v[p[0] + "Issue"] = g("vh_" + p[0] + "I"); v[p[0] + "Renew"] = g("vh_" + p[0] + "R"); });
   if (!id) S.vehicles.push(v);
+  if (!svcDocs(v).length) svcRebuild(v);
   save(); if (id){ location.hash = "#/vehicles"; toast("Vehicle saved"); } else { location.hash = "#/vehicles/" + v.id; toast(no + " added. Now upload its documents."); }
 }
 
@@ -6415,8 +6522,10 @@ function fastagCard(){
 /* renewals and licences for the Logistics alerts */
 function fleetAlerts(){
   var out = [];
-  (S.vehicles || []).forEach(function(v){ if (!v.active) return; PAPERS_V.forEach(function(p){ var f = dueFlag(v[p[0] + "Renew"], 15); if (f) out.push({kind:"renew", bad:f.bad, text:v.no + ": " + p[1] + " " + f.txt + ".", href:"#/vehicles/" + v.id}); });
-    var c = vCalc(v); if (c.kmLeft != null && c.kmLeft <= 1000) out.push({kind:"renew", bad:c.kmLeft <= 0, text:v.no + ": service " + (c.kmLeft <= 0 ? "overdue by " + (-c.kmLeft) + " km" : "due in " + c.kmLeft + " km") + ".", href:"#/vehicles/" + v.id}); });
+  (S.vehicles || []).forEach(function(v){ if (!v.active) return; if (!v.engine || !v.chassis) out.push({kind:"renew", bad:false, text:v.no + ": engine no or chassis no missing.", href:"#/vehicles/" + v.id}); PAPERS_V.forEach(function(p){ var f = dueFlag(v[p[0] + "Renew"], 15); if (f) out.push({kind:"renew", bad:f.bad, text:v.no + ": " + p[1] + " " + f.txt + ".", href:"#/vehicles/" + v.id}); });
+    var c = vCalc(v);
+    if (c.kmLeft != null && c.kmLeft <= 1000) out.push({kind:"renew", bad:c.kmLeft <= 0, text:v.no + ": service due by km (" + (c.nextSvc != null ? c.nextSvc.toLocaleString("en-IN") + " km" : "") + ", now " + (v.odo != null ? v.odo.toLocaleString("en-IN") : "?") + ").", href:"#/vehicles/" + v.id});
+    if (c.daysLeft != null && c.daysLeft <= 15) out.push({kind:"renew", bad:c.daysLeft <= 0, text:v.no + ": service due on " + dayFmt(c.nextSvcDate) + (c.daysLeft <= 0 ? " (overdue)" : " (in " + c.daysLeft + " day" + (c.daysLeft === 1 ? "" : "s") + ")") + ".", href:"#/vehicles/" + v.id}); });
   (S.drivers || []).forEach(function(d){ if (d.status !== "Working") return; var f = dueFlag(d.dlExpiry, 30); if (f) out.push({kind:"renew", bad:f.bad, text:d.name + ": driving licence " + f.txt + ".", href:"#/drivers/" + d.id}); });
   return out;
 }
@@ -6475,6 +6584,7 @@ var DOC_TYPES = [
   {k:"fee", label:"Fee receipt (fitness fee, permit renewal, green tax)", f:[["what","For","text"],["receiptNo","Receipt no","text"],["date","Date paid","date"],["amount","Amount paid (\u20b9)","num"]], cost:"amount", led:"vtax", dt:"date", id:"receiptNo"},
   {k:"emi", label:"EMI / loan payment", f:[["lender","Lender","text"],["date","Date paid","date"],["amount","EMI paid (\u20b9)","num"],["principal","Principal (\u20b9)","num"],["interest","Interest (\u20b9)","num"],["ref","Reference no","text"]], cost:"amount", led:"emi", dt:"date", id:"ref"},
   {k:"urea", label:"Urea issue from store (ITR)", f:[["itrNo","ITR no","text"],["date","Date issued","date"],["litres","Litres","num"],["rate","Rate per litre (\u20b9)","num"],["amount","Amount (\u20b9)","num"]], cost:"amount", led:"urea", dt:"date", id:"itrNo"},
+  {k:"svc", label:"Service invoice", f:[["workshop","Workshop","text"],["invoiceNo","Invoice no","text"],["date","Date of service","date"],["km","Odometer at service (km)","num"],["amount","Total paid (\u20b9)","num"],["work","Work done","text"]], cost:"amount", led:"maint", dt:"date", id:"invoiceNo"},
   {k:"renew", label:"Other renewal", f:[["what","What was renewed","text"],["receiptNo","Receipt no","text"],["from","Valid from","date"],["to","Valid to","date"],["amount","Amount paid (\u20b9)","num"]], cost:"amount", led:"vtax", dt:"from", id:"receiptNo", end:"to"},
   {k:"other", label:"Other document", f:[["title","What it is","text"],["date","Date","date"],["note","Note","text"]]}
 ];
@@ -6494,7 +6604,33 @@ function docApply(v, d){
   if (d.type === "sp" && later(v.spRenew, f.to)){ v.spIssue = f.from || v.spIssue; v.spRenew = f.to; }
   if (d.type === "tax" && later(v.taxRenew, f.to)){ v.taxIssue = f.from || v.taxIssue; v.taxRenew = f.to; }
   if (d.type === "emi"){ if (+f.amount > 0) v.emi = +f.amount; if (+f.principal > 0) v.emiPrin = +f.principal; if (+f.interest > 0) v.emiInt = +f.interest; }
+  if (d.type === "svc" && d.nextKm != null){
+    var sKm = +f.km, sDt = f.date;
+    if (sKm > 0 && (!v.lastSvcKm || sKm >= v.lastSvcKm)){ v.lastSvcKm = sKm; v.lastSvcDate = sDt || v.lastSvcDate; }
+    if (v.odo == null || sKm > v.odo) v.odo = sKm;
+    v.svc = {lastKm:sKm, lastDate:sDt, nextKm:d.nextKm, nextDate:d.nextDate};
+  }
 }
+/* service invoice helpers */
+function svcDocs(v){ return (v.docs || []).filter(function(d){ return d.type === "svc" && !d.void && d.nextKm != null; }).sort(function(a, b){ return (+a.fields.km || 0) - (+b.fields.km || 0); }); }
+function svcSuggest(v){
+  var docs = svcDocs(v), recent = docs.slice(-3), gapKm = 20000, gapDays = 182, basis = "default rule: 20,000 km or 6 months";
+  if (recent.length > 0){
+    var tKm = 0, tDays = 0;
+    recent.forEach(function(d){ tKm += (d.nextKm - (+d.fields.km || 0)); var dd = isoDay(d.nextDate) - isoDay(d.fields.date); tDays += Math.round(dd / (24 * 3600000)); });
+    gapKm = Math.round(tKm / recent.length); gapDays = Math.round(tDays / recent.length);
+    basis = "last " + recent.length + " service" + (recent.length > 1 ? "s" : "") + ": every " + gapKm.toLocaleString("en-IN") + " km or " + gapDays + " days";
+  }
+  return {gapKm:gapKm, gapDays:gapDays, basis:basis};
+}
+function svcRebuild(v){
+  var docs = svcDocs(v), last = docs.length ? docs[docs.length - 1] : null;
+  if (last){ v.svc = {lastKm:+last.fields.km, lastDate:last.fields.date, nextKm:last.nextKm, nextDate:last.nextDate}; v.lastSvcKm = +last.fields.km; v.lastSvcDate = last.fields.date; if (v.odo == null || +last.fields.km > v.odo) v.odo = +last.fields.km; }
+  else if (v.lastSvcKm != null || v.lastSvcDate){ var sg = svcSuggest(v); v.svc = {lastKm:v.lastSvcKm, lastDate:v.lastSvcDate, nextKm:v.lastSvcKm != null ? v.lastSvcKm + sg.gapKm : null, nextDate:v.lastSvcDate ? isoFromTs(isoDay(v.lastSvcDate) + sg.gapDays * 24 * 3600000) : null}; }
+  else delete v.svc;
+}
+function addDays(ts, n){ return ts != null ? new Date(ts + n * 24 * 3600000) : null; }
+function isoFromTs(ts){ if (ts == null) return ""; var d = new Date(ts); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
 /* the fleet ledger line for a paid document */
 function docLedger(v, d){
   S.fleetExp = (S.fleetExp || []).filter(function(x){ return x.vdoc !== d.id; }); var t = docType(d.type);
@@ -6521,7 +6657,7 @@ function docPrep(file){
 function docPrompt(hint){
   return "This is a photo of an Indian vehicle document for a company truck. The photo may be rotated. " + (hint ? "The uploader says it is: " + docType(hint).label + ". " : "") + "Decide which one of these types it is, and read its fields exactly as printed. Types and their fields:\n" +
     DOC_TYPES.map(function(t){ return t.k + " (" + t.label + "): " + t.f.map(function(x){ return x[0]; }).join(", "); }).join("\n") +
-    "\nRules: a checkpost tax e-receipt of another state is stax, with the state that issued it. A fitness fee or green tax receipt is fee. A quotation or quote is insq, never ins. An inward receipt of urea / DEF / AdBlue from a store is urea. Dates as YYYY-MM-DD. Amounts as plain numbers in rupees (grand total where there is one). Leave out any field you cannot read; do not guess. Answer only JSON: {\"type\": \"<type>\", \"vehicleNo\": \"<registration number with no spaces, or empty>\", \"fields\": {<field>: <value>}}.";
+    "\nRules: a checkpost tax e-receipt of another state is stax, with the state that issued it. A fitness fee or green tax receipt is fee. A quotation or quote is insq, never ins. An inward receipt of urea / DEF / AdBlue from a store is urea. A workshop or service centre bill for a truck service is svc. Dates as YYYY-MM-DD. Amounts as plain numbers in rupees (grand total where there is one). Leave out any field you cannot read; do not guess. Answer only JSON: {\"type\": \"<type>\", \"vehicleNo\": \"<registration number with no spaces, or empty>\", \"fields\": {<field>: <value>}}.";
 }
 function dataBlob(d){ var p = d.split(","), b = atob(p[1]), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], {type:"image/jpeg"}); }
 function docAsk(img, hint){
@@ -6563,6 +6699,22 @@ function dqGrab(it){ var T = docType(it.type), f = {}; T.f.forEach(function(x){ 
 function dqType(q){ var it = dqOf(q); if (!it) return; var old = dqGrab(it); it.type = gv("dq_" + q + "_type"); Object.assign(it.fields, old); render(); }
 function dqVeh(q){ var it = dqOf(q); if (!it) return; Object.assign(it.fields, dqGrab(it)); it.vid = gv("dq_" + q + "_v"); render(); }
 function dqDrop(q){ DOCQ = DOCQ.filter(function(x){ return x.q !== q; }); render(); }
+function dqSvcNext(it){
+  var v = it.vid ? (S.vehicles || []).filter(function(x){ return x.id === it.vid; })[0] : null;
+  var sg = v ? svcSuggest(v) : {gapKm:20000, gapDays:182, basis:"default rule: 20,000 km or 6 months"};
+  var km = it.fields.km ? +it.fields.km + sg.gapKm : "", dt = it.fields.date ? isoFromTs(isoDay(it.fields.date) + sg.gapDays * 24 * 3600000) : "";
+  return '<h4 class="sec" style="margin-top:10px">Next service</h4><p class="note" style="margin:0 0 4px">Suggested from ' + esc(sg.basis) + '.</p><div class="row2">' +
+    '<div><label for="dq_' + it.q + '_nextKm">Next service at (km) *</label><input id="dq_' + it.q + '_nextKm" type="number" min="0" step="1" value="' + esc(km) + '"></div>' +
+    '<div><label for="dq_' + it.q + '_nextDate">Next service date *</label><input id="dq_' + it.q + '_nextDate" type="date" value="' + esc(dt) + '"></div></div>';
+}
+function docIdMismatch(it){
+  if (!it.vid || it.vid === "new") return "";
+  var v = (S.vehicles || []).filter(function(x){ return x.id === it.vid; })[0]; if (!v) return "";
+  var w = [];
+  if (it.fields.engine && v.engine && it.fields.engine.toUpperCase().replace(/\s/g, "") !== v.engine) w.push("Engine no on document (" + esc(it.fields.engine) + ") does not match vehicle (" + esc(v.engine) + ")");
+  if (it.fields.chassis && v.chassis && it.fields.chassis.toUpperCase().replace(/\s/g, "") !== v.chassis) w.push("Chassis no on document (" + esc(it.fields.chassis) + ") does not match vehicle (" + esc(v.chassis) + ")");
+  return w.length ? '<div class="banner bad" style="margin:6px 0">' + w.join("<br>") + '</div>' : "";
+}
 function dqCard(it){
   if (it.st !== "review") return '<div class="tblock"><strong>' + esc(it.name) + '</strong> ' + chip(it.st === "reading" ? "Reading..." : "Waiting", "blue") + '</div>';
   var T = docType(it.type), V = (S.vehicles || []).filter(function(v){ return v.active; });
@@ -6571,14 +6723,16 @@ function dqCard(it){
     '<label for="dq_' + it.q + '_type">Document type *</label><select id="dq_' + it.q + '_type" onchange="dqType(\'' + it.q + '\')">' + DOC_TYPES.map(function(d){ return '<option value="' + d.k + '"' + (d.k === it.type ? " selected" : "") + '>' + esc(d.label) + '</option>'; }).join("") + '</select>' +
     '<label for="dq_' + it.q + '_v">Vehicle *' + (it.vehicleNo ? ' <small>(on the document: ' + esc(it.vehicleNo) + ')</small>' : "") + '</label><select id="dq_' + it.q + '_v" onchange="dqVeh(\'' + it.q + '\')"><option value="">Select...</option>' + V.map(function(v){ return '<option value="' + v.id + '"' + (v.id === it.vid ? " selected" : "") + '>' + esc(v.no) + '</option>'; }).join("") + (it.type === "rc" && it.vehicleNo && !vehicleOf(it.vehicleNo) ? '<option value="new"' + (it.vid === "new" ? " selected" : "") + '>Add ' + esc(it.vehicleNo) + ' as a new vehicle</option>' : "") + '</select>' +
     (it.vid === "new" ? '<label for="dq_' + it.q + '_sz">Size of the new vehicle *</label><select id="dq_' + it.q + '_sz"><option value="">Select...</option>' + SHEET_SIZES.map(function(s){ return '<option>' + s + '</option>'; }).join("") + '</select>' : "") +
+    docIdMismatch(it) +
     T.f.map(function(x){ var v = it.fields[x[0]]; return x[2] === "state" ? '<label for="dq_' + it.q + '_' + x[0] + '">' + x[1] + ' *</label><select id="dq_' + it.q + '_' + x[0] + '"><option value="">Select...</option>' + STATES.map(function(s){ return '<option value="' + esc(s[1]) + '"' + (stCode(v) === s[0] ? " selected" : "") + '>' + esc(s[1]) + '</option>'; }).join("") + '</select>'
       : '<label for="dq_' + it.q + '_' + x[0] + '">' + x[1] + '</label><input id="dq_' + it.q + '_' + x[0] + '"' + (x[2] === "date" ? ' type="date"' : x[2] === "num" ? ' type="number" min="0" step="0.01"' : "") + ' value="' + esc(v == null ? "" : v) + '">'; }).join("") +
+    (it.type === "svc" ? dqSvcNext(it) : "") +
     (T.cost ? '<p class="note">' + esc(T.f.filter(function(x){ return x[0] === T.cost; })[0][1]) + ' goes to the vehicle&rsquo;s fleet ledger as ' + esc(expType(T.led).label) + '.</p>' : '<p class="note">Kept as a record; nothing goes to the fleet ledger.</p>') +
     '<div class="err" id="dq_' + it.q + '_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="dqSave(\'' + it.q + '\')">Save Document</button><button class="btn" onclick="dqDrop(\'' + it.q + '\')">Remove</button></div></div></div></div>';
   return h;
 }
 function dqCheck(it, v, f){
-  var T = docType(it.type), need = {ins:["to"], stax:["state", "to"], sp:["to"], tax:["to"], np:["to"], npa:["to"], fit:["expiry"], puc:["validUpto"], urea:["amount"], emi:["amount"], fee:["amount"], renew:["what"], other:["title"], insq:["premium"]}[it.type] || [];
+  var T = docType(it.type), need = {ins:["to"], stax:["state", "to"], sp:["to"], tax:["to"], np:["to"], npa:["to"], fit:["expiry"], puc:["validUpto"], urea:["amount"], emi:["amount"], fee:["amount"], svc:["date", "km", "amount"], renew:["what"], other:["title"], insq:["premium"]}[it.type] || [];
   for (var i = 0; i < need.length; i++){ if (f[need[i]] == null || f[need[i]] === "") return "Fill " + T.f.filter(function(x){ return x[0] === need[i]; })[0][1].toLowerCase() + "."; }
   var dates = T.f.filter(function(x){ return x[2] === "date" && f[x[0]]; }); for (var j = 0; j < dates.length; j++){ if (!isoDay(f[dates[j][0]])) return dates[j][1] + " is not a date."; }
   var st = f.from || f.issued, en = f.to || f.validUpto || f.expiry; if (st && en && isoDay(en) < isoDay(st)) return "The end date is before the start date.";
@@ -6593,8 +6747,18 @@ function dqSave(q){
   if (vid === "new"){ var sz = gv("dq_" + q + "_sz"); if (!sz) return e("Choose the size of the new vehicle."); if (vehicleOf(it.vehicleNo)) return e(it.vehicleNo + " is already a vehicle."); var pk = it.vehicleNo; v = {id:"FV" + now().toString(36), no:pk.replace(/^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{4})$/, function(a, s, d, l, n){ return s + d + (l ? " " + l : "") + " " + n; }), size:sz, body:"Closed body", active:true, docs:[]}; }
   else v = (S.vehicles || []).filter(function(x){ return x.id === vid; })[0];
   if (!v) return e("Choose the vehicle."); var m = dqCheck(it, v, f); if (m) return e(m);
+  var svcNextKm = null, svcNextDate = null;
+  if (it.type === "svc"){
+    var nk = gv("dq_" + q + "_nextKm"), nd = gv("dq_" + q + "_nextDate");
+    if (!nk || !(+nk > 0)) return e("Fill next service at (km).");
+    if (!nd || !isoDay(nd)) return e("Fill next service date.");
+    svcNextKm = Math.round(+nk); svcNextDate = nd;
+    if (svcNextKm <= (+f.km || 0)) return e("Next service km must be greater than the service km.");
+    if (isoDay(svcNextDate) <= isoDay(f.date)) return e("Next service date must be after the service date.");
+  }
   if (vid === "new") S.vehicles.push(v);
   S.vdSeq = (S.vdSeq || 0) + 1; var d = {id:"D" + S.vdSeq, type:it.type, fields:f, at:now(), by:me().name, src:it.src || "manual", photo:false};
+  if (it.type === "svc"){ d.nextKm = svcNextKm; d.nextDate = svcNextDate; }
   v.docs = (v.docs || []).concat([d]); docApply(v, d); docLedger(v, d);
   var fin = function(kept){ d.photo = !!kept; save(); DOCQ = DOCQ.filter(function(x){ return x.q !== q; }); render(); toast(docType(d.type).label + " saved for " + v.no + (kept || !it.keep ? "" : " (photo not kept: browser storage unavailable)")); };
   if (it.keep) idbPut("vd_" + d.id, it.keep).then(function(){ fin(true); }, function(){ fin(false); }); else fin(false);
@@ -6606,6 +6770,7 @@ function docVoid(vid, id){
   if (!ask("Mark this " + docType(d.type).label.toLowerCase() + " as wrong? It stays in the history, and its amount leaves the fleet ledger.", docVoid, arguments, {irr:true})) return;
   d.void = {at:now(), by:me().name, why:why}; docLedger(v, d);
   (v.docs || []).filter(function(x){ return !x.void && x.type === d.type; }).sort(function(a, b){ return a.at - b.at; }).forEach(function(x){ docApply(v, x); });
+  if (d.type === "svc") svcRebuild(v);
   save(); render(); toast("Marked as wrong");
 }
 function docUploadBox(vid){
@@ -6613,7 +6778,7 @@ function docUploadBox(vid){
 }
 function docsBulkCard(){
   var Q = DOCQ.filter(function(x){ return true; }), rv = Q.filter(function(x){ return x.st === "review"; }).length;
-  return '<div class="card"><h3>Upload Vehicle Documents</h3><p class="note">Photograph the papers of any vehicles in one go: RC, insurance, fitness, PUC, permits, state taxes, fee receipts, EMI and urea ITRs. The AI reads each one and matches it to its vehicle; check the fields, then save. Paid amounts go to the fleet ledger. An RC of a truck not in the list can add it.</p>' + docUploadBox("") + (Q.length ? '<h4 class="sec">To check (' + Q.length + ')</h4>' + Q.map(dqCard).join("") + (rv > 1 ? '<div class="btns" style="justify-content:flex-start"><button class="btn ok" onclick="dqSaveAll(\'\')">Save All Checked</button></div>' : "") : "") + '</div>';
+  return '<div class="card"><h3>Upload Vehicle Documents</h3><p class="note">Photograph the papers of any vehicles in one go: RC, insurance, fitness, PUC, permits, state taxes, fee receipts, EMI, urea ITRs and service invoices. The AI reads each one and matches it to its vehicle; check the fields, then save. Paid amounts go to the fleet ledger. An RC of a truck not in the list can add it.</p>' + docUploadBox("") + (Q.length ? '<h4 class="sec">To check (' + Q.length + ')</h4>' + Q.map(dqCard).join("") + (rv > 1 ? '<div class="btns" style="justify-content:flex-start"><button class="btn ok" onclick="dqSaveAll(\'\')">Save All Checked</button></div>' : "") : "") + '</div>';
 }
 function vDocsCard(v){
   var Q = DOCQ.filter(function(x){ return x.vid === v.id; }), D = (v.docs || []).slice().sort(function(a, b){ return b.at - a.at; }), sx = vStax(v).sort(function(a, b){ return b.to - a.to; });
@@ -7069,6 +7234,27 @@ function vbStatus(T){
   return {k:paid ? "part" : "due", txt:(paid ? "Part paid, " : "Due ") + dayFmt(due), c:"warn", due:due};
 }
 function vbPaid(b){ return Math.round((b.pays || []).reduce(function(s, p){ return s + p.amount; }, 0) * 100) / 100; }
+function vbCheckChips(r, t){
+  var T = hostOf(r, t).t, b = T.vb; if (!b) return "";
+  var out = [], d1 = T.dispatchedAt, d2 = T.deliveredAt || T.ret && T.ret.reachedAt;
+  if (b.site){
+    var loc = (t.dest || r.location || "").toLowerCase(), bs = b.site.toLowerCase();
+    if (loc && bs.indexOf(loc) >= 0 || loc.indexOf(bs) >= 0) out.push(chip("Site matches: " + b.site, "ok"));
+    else out.push(chip("Site on bill (" + esc(b.site) + ") may differ from " + esc(t.dest || r.location || "?"), "warn"));
+  }
+  if (b.fromDate && d1){
+    var bf = isoDay(b.fromDate), df = dayStart(d1);
+    if (Math.abs(bf - df) <= 2 * 24 * H) out.push(chip("Start date matches dispatch", "ok"));
+    else out.push(chip("Start date " + b.fromDate + " differs from dispatch " + dayFmt(d1), "warn"));
+  }
+  if (b.toDate && d2){
+    var bt = isoDay(b.toDate), dt = dayStart(d2);
+    if (Math.abs(bt - dt) <= 2 * 24 * H) out.push(chip("End date matches delivery", "ok"));
+    else out.push(chip("End date " + b.toDate + " differs from delivery " + dayFmt(d2), "warn"));
+  }
+  if (b.lrNo) out.push(chip("LR: " + esc(b.lrNo), "grey"));
+  return out.length ? '<div style="margin:4px 0">' + out.join(" ") + '</div>' : "";
+}
 var VB_FILE = null;
 function vbBox(r, t, h, ed){
   var T = h.t; if (T.owner !== "vendor") return "";
@@ -7078,7 +7264,7 @@ function vbBox(r, t, h, ed){
   out += '<p class="note" style="margin:0 0 6px">' + esc(v ? v.name : T.transporter || "Vendor") + (v && v.terms ? ' &middot; terms ' + esc(v.terms) : "") + '. Freight and holding counted on this truck: <strong>' + inr(cnt) + '</strong>. The bill counts only after a person checks every field and approves it.</p>';
   if (b && b.file) out += '<p style="margin:0 0 4px">Bill: ' + docLink(b.file) + (b.src === "ai" ? ' ' + chip("Read by Claude: check every field", "warn") : b.src === "text" ? ' ' + chip("Read from the bill text: check every field", "warn") : "") + '</p>';
   if (ed && !ap) out += '<label class="upl">' + (b && b.file ? "Replace the bill" : "Upload the vendor bill (PDF or photo)") + '<input type="file" accept=".pdf,image/*" onchange="vbPick(\'' + r.id + '\',\'' + t.tid + '\',this)"></label> <button type="button" class="btn sm" id="vb_ai" onclick="vbAi(\'' + r.id + '\',\'' + t.tid + '\')"' + (b && b.file ? "" : " disabled") + '>Read the bill with Claude</button> <span class="mut" id="vb_msg"></span>';
-  out += '<div class="row2">' + inp("no", "Vendor invoice no *", f.invNo) + inp("dt", "Vendor invoice date *", f.invDate, "date") + '</div><div class="row2">' + inp("am", "Invoice total (\u20b9) *", f.amount, "number", ' min="1" step="0.01"') + inp("gst", "Vendor GSTIN", f.gst || (v && v.gstin) || "", "", ' style="text-transform:uppercase"') + '</div><div class="row2">' + inp("vn", "Vehicle no on the bill", f.vehicle || "", "", ' style="text-transform:uppercase"') + inp("det", "Detention on the bill (\u20b9)", f.detention, "number", ' min="0"') + '</div><div class="row2">' + inp("rm", "Remarks", f.remarks) + '<div></div></div>';
+  out += '<div class="row2">' + inp("no", "Vendor invoice no *", f.invNo) + inp("dt", "Vendor invoice date *", f.invDate, "date") + '</div><div class="row2">' + inp("am", "Invoice total (\u20b9) *", f.amount, "number", ' min="1" step="0.01"') + inp("gst", "Vendor GSTIN", f.gst || (v && v.gstin) || "", "", ' style="text-transform:uppercase"') + '</div><div class="row2">' + inp("vn", "Vehicle no on the bill", f.vehicle || "", "", ' style="text-transform:uppercase"') + inp("det", "Detention on the bill (\u20b9)", f.detention, "number", ' min="0"') + '</div><div class="row2">' + inp("site", "Site / destination on the bill", f.site) + inp("lr", "LR / consignment note no", f.lrNo) + '</div><div class="row2">' + inp("fdt", "Trip start date on the bill", f.fromDate, "date") + inp("tdt", "Trip end date on the bill", f.toDate, "date") + '</div>' + vbCheckChips(r, t) + '<div class="row2">' + inp("rm", "Remarks", f.remarks) + '<div></div></div>';
   var am = +f.amount, diff = b ? Math.round((am - cnt) * 100) / 100 : 0;
   if (b && am && Math.abs(diff) > 0.5) out += '<p class="note" style="margin:4px 0 0">' + chip("Bill " + (diff > 0 ? "higher" : "lower") + " than counted by " + inr(Math.abs(diff)), "warn") + '</p>';
   if (f.vehicle && plateKey(f.vehicle) !== plateKey(T.no)) out += '<p class="note" style="margin:4px 0 0">' + chip("Vehicle on the bill " + f.vehicle + " is not " + T.no, "bad") + '</p>';
@@ -7096,7 +7282,7 @@ function vbText(file){
   if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") return loadPdfJs().then(function(lib){ return file.arrayBuffer().then(function(buf){ return lib.getDocument({data:buf}).promise; }); }).then(function(pdf){ var jobs = []; for (var n = 1; n <= Math.min(pdf.numPages, 3); n++) jobs.push(pdf.getPage(n).then(function(pg){ return pg.getTextContent().then(function(tc){ return tc.items.map(function(i){ return i.str; }).join(" "); }); })); return Promise.all(jobs).then(function(a){ return a.join("\n"); }); });
   return loadOcr().then(function(Tz){ return Tz.recognize(file, "eng", {langPath:OCR_LANG}); }).then(function(res){ return res.data.text; });
 }
-function billPrompt(text){ return "Below is the text of an Indian transporter's freight invoice. Extract these fields and answer only JSON: {\"invNo\": string, \"invDate\": \"YYYY-MM-DD\", \"amount\": number (grand total payable, rupees), \"gst\": string (the transporter's GSTIN), \"vehicle\": string (vehicle number), \"detention\": number or null}. Use null for a field that is not in the text. Do not guess.\n\nINVOICE TEXT:\n" + text.slice(0, 6000); }
+function billPrompt(text){ return "Below is the text of an Indian transporter's freight invoice. Extract these fields and answer only JSON: {\"invNo\": string, \"invDate\": \"YYYY-MM-DD\", \"amount\": number (grand total payable, rupees), \"gst\": string (the transporter's GSTIN), \"vehicle\": string (vehicle number), \"detention\": number or null, \"site\": string or null (the delivery site / destination / consignee address), \"fromDate\": \"YYYY-MM-DD\" or null (trip start / loading date), \"toDate\": \"YYYY-MM-DD\" or null (trip end / unloading / delivery date), \"lrNo\": string or null (LR number / consignment note number)}. Use null for a field that is not in the text. Do not guess.\n\nINVOICE TEXT:\n" + text.slice(0, 6000); }
 function billAsk(text){
   var viaServer = function(){ if (location.protocol !== "http:" && location.protocol !== "https:") return Promise.reject({code:"unavailable"});
     return fetch("/api/bill", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text:text.slice(0, 6000)})}).then(function(res){ return res.json().catch(function(){ return {}; }).then(function(j){ if (!res.ok) throw {code:j.code || "unavailable"}; return j; }); }); };
@@ -7115,7 +7301,8 @@ function billFromText(x){
   return o;
 }
 function vbFill(o){ var set = function(id, v){ var el = $("vb_" + id); if (el && v != null && v !== "" && !el.value) el.value = v; };
-  set("no", o.invNo); set("dt", /^\d{4}-\d{2}-\d{2}$/.test(o.invDate || "") ? o.invDate : ""); set("am", +o.amount > 0 ? +o.amount : ""); set("gst", o.gst); set("vn", o.vehicle); set("det", +o.detention >= 0 && o.detention != null ? +o.detention : ""); }
+  set("no", o.invNo); set("dt", /^\d{4}-\d{2}-\d{2}$/.test(o.invDate || "") ? o.invDate : ""); set("am", +o.amount > 0 ? +o.amount : ""); set("gst", o.gst); set("vn", o.vehicle); set("det", +o.detention >= 0 && o.detention != null ? +o.detention : "");
+  set("site", o.site); set("fdt", /^\d{4}-\d{2}-\d{2}$/.test(o.fromDate || "") ? o.fromDate : ""); set("tdt", /^\d{4}-\d{2}-\d{2}$/.test(o.toDate || "") ? o.toDate : ""); set("lr", o.lrNo); }
 function vbAi(rid, tid){
   var r = get(rid), t = truckOf(r, tid), T = hostOf(r, t).t, msg = $("vb_msg"); if (!T.vb || !T.vb.file) return;
   var fileP = VB_FILE ? Promise.resolve(VB_FILE) : T.vb.file.data ? fetch(T.vb.file.data).then(function(x){ return x.blob(); }).then(function(b){ return new File([b], T.vb.file.name, {type:b.type}); }) : Promise.reject(new Error("upload the bill again to read it"));
@@ -7134,7 +7321,7 @@ function vbSave(rid, tid, approve){
   if (det !== "" && !(+det >= 0)) return e("Detention cannot be negative.");
   var dup = []; S.reqs.forEach(function(R){ trucksOf(R).forEach(function(X){ if (X !== T && !X.link && X.vb && String(X.vb.invNo).toUpperCase() === no.toUpperCase() && vendorFor(X) === vendorFor(T)) dup.push(X.no); }); });
   if (dup.length) return e("This vendor's invoice " + no + " is already entered on truck " + dup[0] + ".");
-  T.vb = Object.assign(T.vb || {at:now(), by:me().name, src:"manual"}, {invNo:no, invDate:dt, amount:Math.round(+am * 100) / 100, gst:g, vehicle:vn, detention:det === "" ? "" : +det, remarks:gv("vb_rm"), status:"draft", edAt:now(), edBy:me().name});
+  T.vb = Object.assign(T.vb || {at:now(), by:me().name, src:"manual"}, {invNo:no, invDate:dt, amount:Math.round(+am * 100) / 100, gst:g, vehicle:vn, detention:det === "" ? "" : +det, remarks:gv("vb_rm"), site:gv("vb_site") || null, fromDate:gv("vb_fdt") || null, toDate:gv("vb_tdt") || null, lrNo:gv("vb_lr") || null, status:"draft", edAt:now(), edBy:me().name});
   if (!approve){ syncShared(); xLog([tKey(r, t)], [h.r], "Vendor bill " + no + " (" + inr(T.vb.amount) + ") saved for " + T.no + ", waiting for approval"); save(); render(); return toast("Bill saved. Approve it after checking."); }
   if (!T.vb.file) return e("Attach the vendor bill before approving.");
   if (vn && plateKey(vn) !== plateKey(T.no)) return e("The vehicle on the bill (" + vn + ") is not " + T.no + ". Correct it before approving.");
@@ -7201,6 +7388,69 @@ function lmMat(m){
 }
 function lmReason(m){ return m.reason === "Other" ? m.other : m.reason; }
 function lmTotal(m){ return Math.round((m.costs || []).reduce(function(s, c){ return s + c.amount; }, 0) * 100) / 100; }
+/* ---------- Sent without DO: records of material sent before a DO was raised ---------- */
+function nodoPage(){
+  if (!canDo("logistics")) return "";
+  S.nodo = S.nodo || [];
+  var projs = (S.projects || []).filter(function(p){ return p.active !== false; });
+  var h = '<h2>Sent without DO</h2><p class="note">Record material dispatched before a DO was raised. When a DO arrives that covers this material, link it here so project maths is updated.</p>';
+  h += '<div class="card"><h3>Add Record</h3><div class="row2"><div><label for="nd_proj">Project *</label><select id="nd_proj" onchange="ndProjPick()"><option value="">Select...</option>' + projs.map(function(p){ return '<option value="' + esc(p.code) + '">' + esc(p.code) + " - " + esc(p.name || "") + '</option>'; }).join("") + '</select></div><div><label for="nd_site">Site / destination *</label><input id="nd_site" placeholder="e.g. Jaipur"></div></div>';
+  h += '<div class="row2"><div><label for="nd_dt">Dispatch date *</label><input id="nd_dt" type="date" value="' + isoFromTs(now()) + '"></div><div><label for="nd_truck">Truck number</label><input id="nd_truck" placeholder="e.g. RJ14 GA 1234" style="text-transform:uppercase"></div></div>';
+  h += '<div id="nd_lines"><div class="row2"><div><label for="nd_code_0">Proto code *</label><input id="nd_code_0" placeholder="e.g. CK-PSA-QUARTZ GOLD"></div><div><label for="nd_qty_0">Qty *</label><input id="nd_qty_0" type="number" min="1" placeholder="e.g. 20"></div></div></div>';
+  h += '<button type="button" class="btn sm" onclick="ndAddLine()">+ Add another proto code</button>';
+  h += '<div class="row2"><div><label for="nd_note">Remarks</label><input id="nd_note"></div><div></div></div>';
+  h += '<div class="err" id="nd_err"></div><div class="btns" style="justify-content:flex-start"><button class="btn pri" onclick="ndSave()">Save Record</button></div></div>';
+  if (S.nodo.length){
+    h += '<div class="card"><h3>Records (' + S.nodo.length + ')</h3><div class="wrap"><table><thead><tr><th>Date</th><th>Project</th><th>Site</th><th>Truck</th><th>Items</th><th>Units</th><th>DO link</th><th></th></tr></thead><tbody>';
+    h += S.nodo.slice().reverse().map(function(n){
+      var u = n.lines.reduce(function(s, l){ return s + (+l.qty || 0); }, 0);
+      return '<tr><td>' + dayFmt(isoDay(n.date)) + '</td><td>' + esc(n.project) + '</td><td>' + esc(n.site) + '</td><td>' + esc(n.truck || "-") + '</td><td>' + n.lines.map(function(l){ return esc(l.code) + ' x' + l.qty; }).join(", ") + '</td><td class="n">' + u + '</td><td>' + (n.doLink ? '<a href="#/req/' + esc(n.doLink) + '">' + esc(n.doLink) + '</a>' : '<button class="btn sm" onclick="ndLink(\'' + n.id + '\')">Link DO</button>') + '</td><td>' + (!n.doLink ? '<button class="btn sm bad" onclick="ndDel(\'' + n.id + '\')">Delete</button>' : "") + '</td></tr>';
+    }).join("") + '</tbody></table></div></div>';
+  }
+  return h;
+}
+var ndLineCount = 1;
+function ndAddLine(){
+  var c = ndLineCount++, el = $("nd_lines"); if (!el) return;
+  el.insertAdjacentHTML("beforeend", '<div class="row2"><div><label for="nd_code_' + c + '">Proto code *</label><input id="nd_code_' + c + '" placeholder="e.g. CK-PSA-QUARTZ GOLD"></div><div><label for="nd_qty_' + c + '">Qty *</label><input id="nd_qty_' + c + '" type="number" min="1" placeholder="e.g. 20"></div></div>');
+}
+function ndProjPick(){ var p = gv("nd_proj"), pj = projectOf(p); if (pj && pj.site && $("nd_site") && !$("nd_site").value) $("nd_site").value = pj.site; }
+function ndSave(){
+  if (!canDo("logistics")) return;
+  var e = function(m){ $("nd_err").textContent = m; };
+  var proj = gv("nd_proj"); if (!proj) return e("Select the project.");
+  var site = gv("nd_site").trim(); if (!site) return e("Enter the site / destination.");
+  var dt = gv("nd_dt"); if (!dt) return e("Enter the dispatch date.");
+  var truck = gv("nd_truck").trim().toUpperCase();
+  var lines = [], i = 0;
+  while ($("nd_code_" + i)){
+    var code = gv("nd_code_" + i).trim(), qty = +gv("nd_qty_" + i);
+    if (code && qty > 0) lines.push({code:code, qty:qty});
+    else if (code || gv("nd_qty_" + i)) return e("Fill both proto code and qty on every line.");
+    i++;
+  }
+  if (!lines.length) return e("Add at least one proto code and quantity.");
+  var pj = projectOf(proj);
+  if (pj && pj.items){
+    for (var j = 0; j < lines.length; j++){
+      var found = pj.items.some(function(it){ return it.code === lines[j].code; });
+      if (!found) return e("Proto code " + lines[j].code + " is not in project " + proj + ".");
+    }
+  }
+  S.nodo = S.nodo || [];
+  S.nodo.push({id:"ND" + now().toString(36), project:proj, site:site, date:dt, truck:truck, lines:lines, note:gv("nd_note").trim(), by:me().name, at:now()});
+  save(); ndLineCount = 1; render(); toast("Record saved");
+}
+function ndLink(id){
+  var n = (S.nodo || []).filter(function(x){ return x.id === id; })[0]; if (!n) return;
+  var rid = prompt("Enter the DO request ID (e.g. DM-RQ-001) that covers this material:");
+  if (!rid) return; var r = get(rid.trim().toUpperCase()); if (!r) return toast("Request " + rid + " not found.");
+  n.doLink = r.id; save(); render(); toast("Linked to " + r.id);
+}
+function ndDel(id){
+  if (!ask("Delete this record? It cannot be undone.", ndDel, [id], {irr:true})) return;
+  S.nodo = (S.nodo || []).filter(function(x){ return x.id !== id; }); save(); render(); toast("Record deleted");
+}
 function localPage(){
   if (!canDo("logistics")) return dashboardView();
   var L = (S.localMoves || []).slice().sort(function(a, b){ return b.out - a.out; }), veh = (S.vehicles || []).filter(function(v){ return v.active; });
@@ -7355,6 +7605,7 @@ function render(){
   else if (p[1] === "vehicles" && canDo("logistics")) html = p[2] ? vehiclePage(p[2]) : vehiclesPage();
   else if (p[1] === "drivers" && canDo("logistics")) html = p[2] ? driverPage(p[2]) + (p[2] !== "new" ? drvAdvCard(p[2]) : "") : driversPage();
   else if (p[1] === "local" && canDo("logistics")) html = localPage();
+  else if (p[1] === "nodo" && canDo("logistics")) html = nodoPage();
   else if (p[1] === "vpay" && vpCan()) html = vpayPage();
   else if (me().role === "quality" && p[1] !== "req" && p[1] !== "emails") html = qualityView();
   else if (me().role === "cfo" && p[1] !== "emails" && p[1] !== "fleet" && p[1] !== "bids" && p[1] !== "vendors" && p[1] !== "vpay") html = dashboardView();
@@ -7404,6 +7655,7 @@ if (!S.migCfo){ S.users.forEach(function(u){ if (u.id === "ravi" && u.role === "
 if (!S.migLead){ S.users.forEach(function(u){ if (u.id === "mk" && u.role === "viewer") u.role = "cfo"; }); S.migLead = true; }
 if (!S.users.some(function(u){ return u.role === "installation"; })) S.users.push(defaultUsers().filter(function(u){ return u.id === "install"; })[0]);
 if (!S.users.some(function(u){ return u.role === "purchase"; })) S.users.push(defaultUsers().filter(function(u){ return u.id === "purchase"; })[0]);
+if (!S.migSvc){ (S.vehicles || []).forEach(function(v){ if (!v.svc && (v.lastSvcKm != null || v.lastSvcDate)) svcRebuild(v); }); S.migSvc = true; }
 if (!S.siteReqs) S.siteReqs = [];
 S.siteReqs.slice().sort(function(a, b){ return a.t - b.t; }).forEach(function(x){ if (!x.code) x.code = srCodeFor(x.pc, x); });
 S.reqs.forEach(function(r){ if (r.type === "domestic" && (r.stage === "D4" || r.stage === "D5" || r.stage === "DONE") && r.sent === undefined) r.sent = true; });
