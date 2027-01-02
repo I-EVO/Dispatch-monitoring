@@ -6285,7 +6285,10 @@ function autoSync(r, t){
 }
 
 /* ---------- import from the Logistics sheet (.xlsx), in this browser only ---------- */
-var XLSX_SRC = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js", XLSX_P = null;
+/* SheetJS, from the SheetJS CDN and not npm: the npm "xlsx" package stopped at 0.18.5, which has a
+   prototype-pollution hole (CVE-2023-30533) that a crafted sheet can set off. The fix landed in
+   0.19.3, and SheetJS publishes it only from their own CDN. */
+var XLSX_SRC = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js", XLSX_P = null;
 function loadXlsx(){ if (window.XLSX) return Promise.resolve(window.XLSX); if (XLSX_P) return XLSX_P; XLSX_P = new Promise(function(ok, no){ var s = document.createElement("script"); s.src = XLSX_SRC; s.onload = function(){ ok(window.XLSX); }; s.onerror = function(){ XLSX_P = null; no(new Error("load")); }; document.head.appendChild(s); }); return XLSX_P; }
 function importBtn(){ return '<label class="upl" style="display:inline-flex;margin-left:6px">Import from the Logistics sheet (.xlsx)<input type="file" accept=".xlsx,.xls" onchange="cargoImport(this)"></label><span class="mut" id="imp_msg"></span>'; }
 function hNorm(s){ return String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, ""); }
