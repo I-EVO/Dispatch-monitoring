@@ -6318,10 +6318,11 @@ function vehiclePage(id){
   return h;
 }
 function wgtCalc(){
-  var u = +gv("vh_unl") || 0, p = +gv("vh_pay") || 0, g = +gv("vh_gw") || 0;
-  if (u && p && !g && $("vh_gw")) $("vh_gw").value = u + p;
-  else if (u && g && !p && $("vh_pay")) $("vh_pay").value = g - u;
-  else if (p && g && !u && $("vh_unl")) $("vh_unl").value = g - p;
+  var uv = gv("vh_unl"), pv = gv("vh_pay"), gvv = gv("vh_gw");
+  var u = +uv || 0, p = +pv || 0, g = +gvv || 0;
+  if (uv !== "" && pv !== "" && gvv === "" && $("vh_gw")) $("vh_gw").value = u + p;
+  else if (uv !== "" && gvv !== "" && pv === "" && $("vh_pay")) $("vh_pay").value = g - u;
+  else if (pv !== "" && gvv !== "" && uv === "" && $("vh_unl")) $("vh_unl").value = g - p;
 }
 function vehSave(id){
   if (!canDo("logistics")) return; var g = function(k){ return ($(k) || {}).value || ""; }, e = function(m){ $("vh_err").textContent = m; };
