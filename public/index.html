@@ -189,6 +189,16 @@ nav{background:var(--ink);padding:0 24px;display:flex;flex-wrap:wrap;gap:4px}
 nav a{color:#fff;text-decoration:none;font-weight:500;font-size:12.5px;letter-spacing:.18em;text-transform:uppercase;padding:16px 16px 13px;border-bottom:3px solid transparent}
 nav a:hover{border-bottom-color:#6b6f78}
 nav a.on{border-bottom-color:var(--red)}
+.nav-dd{position:relative;display:inline-flex;align-items:stretch}
+.nav-dd>span{color:#fff;font-weight:500;font-size:12.5px;letter-spacing:.18em;text-transform:uppercase;padding:16px 16px 13px;border-bottom:3px solid transparent;cursor:pointer;display:inline-block;white-space:nowrap}
+.nav-dd>span:hover{border-bottom-color:#6b6f78}
+.nav-dd>span.on{border-bottom-color:var(--red)}
+.nav-dd>span::after{content:" \25BE";font-size:10px;opacity:.7}
+.nav-dd .dd-menu{display:none;position:absolute;top:100%;left:0;background:var(--ink);min-width:180px;z-index:100;box-shadow:0 4px 12px rgba(0,0,0,.3);border-radius:0 0 6px 6px;padding:4px 0}
+.nav-dd:hover .dd-menu{display:block}
+.nav-dd .dd-menu a{display:block;padding:10px 16px;border-bottom:none;white-space:nowrap;font-size:12px}
+.nav-dd .dd-menu a:hover{background:rgba(255,255,255,.1)}
+.nav-dd .dd-menu a.on{color:var(--red)}
 main{max-width:1200px;margin:0 auto;padding:26px 24px 70px}
 h2{margin:0 0 14px;font-size:26px;font-weight:700;color:var(--red);line-height:1.25}
 h3{margin:0 0 14px;font-size:16px;font-weight:600;color:var(--ink);padding-bottom:10px;position:relative}
@@ -1919,7 +1929,17 @@ function renderShell(){
   if (tbSees()){ var nb2 = (S.rfqs || []).filter(function(q){ return q.status === "closed"; }).length; items.push(["#/bids", "Truck Bids" + (nb2 && canDo("logistics") ? ' <span class="nbadge">' + nb2 + '</span>' : ""), "/bids"]); }
   if (isAdmin()) items.push(["#/quality", "Quality", "/quality"], ["#/finance", "Finance", "/finance"]);
   items.push(["#/emails", "Email log", "/emails"], ["#/team", isAdmin() ? "Team & Access (Admin)" : "Team & Access", "/team"]);
+  if (items.length > 8) {
+    var GM = {"/fleet":"Fleet","/vehicles":"Fleet","/drivers":"Fleet","/tracking":"Operations","/returns":"Operations","/local":"Operations","/expenses":"Payments","/vpay":"Payments","/bids":"Payments","/gate":"Admin","/past":"Admin","/mailset":"Admin","/quality":"Admin","/finance":"Admin","/cexp":"Admin"};
+    var groups = {}, out = [];
+    items.forEach(function(i){ var g = GM[i[2]]; if (!g){ out.push(i); return; } if (!groups[g]){ groups[g] = {label:g, items:[]}; out.push(groups[g]); } groups[g].items.push(i); });
+    items = out.map(function(i){ return (i.label && i.items.length === 1) ? i.items[0] : i; });
+  }
   $("nav").innerHTML = items.map(function(i){
+    if (i.label) {
+      var anyOn = i.items.some(function(c){ return h.indexOf(c[2]) === 0; });
+      return '<div class="nav-dd"><span class="' + (anyOn ? "on" : "") + '">' + i.label + '</span><div class="dd-menu">' + i.items.map(function(c){ var on = h.indexOf(c[2]) === 0; return '<a href="' + c[0] + '" class="' + (on ? "on" : "") + '">' + c[1] + '</a>'; }).join("") + '</div></div>';
+    }
     var on = h.indexOf(i[2]) === 0 || (i[2] === "/dashboard" && (h.indexOf("/req") === 0));
     return '<a href="' + i[0] + '" class="' + (on ? "on" : "") + '">' + i[1] + '</a>';
   }).join("");
